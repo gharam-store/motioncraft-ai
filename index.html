@@ -3,27 +3,51 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f1115">
-<title>موشن كرافت AI — فيديو حقيقي من وصفك</title>
+<meta name="theme-color" content="#FBF6EF">
+<title>S.O — استوديو فيديو AI من وصفك</title>
+<meta name="description" content="S.O استوديو فيديو مجاني: اكتب وصفك بالعربي وتطلع فيديو MP4 حقيقي على جهازك. مشاهد متعددة، حركة كاميرا، كلام على الشاشة، ومن غير أي مفتاح مدفوع.">
+<link rel="canonical" href="https://gharam-store.github.io/motioncraft-ai/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="S.O — استوديو فيديو AI">
+<meta property="og:description" content="اكتب وصفك وطلع فيديو MP4 حقيقي، مجاناً ومن غير تسجيل.">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&family=Playfair+Display:wght@600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="wrap">
 
-  <header>
-    <div class="logo" aria-hidden="true">
-      <svg viewBox="0 0 48 48" width="44" height="44"><rect x="3" y="8" width="42" height="32" rx="8" fill="none" stroke="#e8b04b" stroke-width="3"/><path d="M20 18l10 6-10 6z" fill="#e8b04b"/></svg>
+  <div class="nav">
+    <a class="brand" href="./">
+      <img src="logo.svg" alt="S.O">
+      <b>S.O</b>
+    </a>
+    <div class="links">
+      <a href="about.html">عن الموقع</a>
+      <a href="privacy.html">الخصوصية</a>
+      <a href="contact.html">تواصل</a>
     </div>
-    <h1>موشن كرافت AI</h1>
-    <p class="tag">اكتب وصفك، وطلع فيديو MP4 حقيقي — مجاناً ومن غير أي مفتاح مدفوع</p>
+  </div>
+
+  <header>
+    <div class="logo"><img src="logo.svg" alt="شعار S.O"></div>
+    <h1>S.O</h1>
+    <p class="tag">اكتب وصفك، وطلع فيديو MP4 حقيقي — مجاناً ومن غير تسجيل</p>
   </header>
+
+  <!-- ===================== AD SLOT: TOP =====================
+       مقاس مقترح: 320×100 على الموبايل، 728×90 على الشاشات الكبيرة.
+       لتشغيل الإعلانات: افتح site-config.js وحوّل adsEnabled لـ true،
+       وبعدها الصق كود شبكة الإعلانات جوه الـ div اللي تحت. -->
+  <div class="ad-slot" id="ad-top" data-slot="top"></div>
 
   <div class="seg modebar" id="modeBar">
     <button data-mode="single" class="on">مشهد واحد</button>
     <button data-mode="scenes">مشاهد متعددة</button>
+    <button data-mode="stills">صور بس<br><span style="font-size:11px;opacity:.8">أوفر رصيد</span></button>
   </div>
 
   <section class="card">
@@ -80,17 +104,27 @@
     <video id="resultVideo" controls playsinline loop></video>
     <div class="note" id="resultMeta" style="margin-top:10px"></div>
     <div class="row">
-      <a class="btn primary2" id="downloadBtn" download="motioncraft.mp4">حمّل MP4</a>
+      <a class="btn primary2" id="downloadBtn" download="s-o.mp4">حمّل MP4</a>
       <button class="btn" id="againBtn">اعمل تاني</button>
     </div>
     <div class="note" style="margin-top:10px">لو التحميل مفتحش على الموبايل: دوس مطوّل على الفيديو واختار «تنزيل».</div>
   </section>
 
+  <!-- ===================== AD SLOT: AFTER RESULT =====================
+       مكان مناسب لإعلان داخل المحتوى (in-article). الصق الكود هنا. -->
+  <div class="ad-slot" id="ad-mid" data-slot="mid"></div>
+
   <section class="card">
-    <label class="lbl">رصيدك المجاني (تقدير محلي على الجهاز ده)</label>
+    <label class="lbl">رصيدك المجاني النهارده</label>
+    <div class="qmeter">
+      <div class="qbar"><span id="qFill"></span></div>
+      <div class="qrow"><span id="qUsed">0 ثانية</span><span id="qLeft">—</span></div>
+    </div>
     <div class="note" id="quotaLine"></div>
-    <div class="note" style="margin-top:8px">
-      كل زائر عنده رصيد GPU مجاني <b>دقيقتين في اليوم</b> على سيرفرات Hugging Face. لو دخلت بحساب Hugging Face مجاني (من غير كارت) الرصيد يبقى <b>5 دقايق</b>. ده رقم من عندهم مش من عندنا، وإحنا مش بنقدر نقراه — إحنا بس بنحسب تقدير محلي.
+    <div class="note" style="margin-top:10px">
+      الأرقام دي تقدير محلي على جهازك، مش قراءة من السيرفر. السيرفرات اللي بتولّد (Hugging Face) بتدي كل زائر
+      <b>حوالي دقيقتين GPU في اليوم</b>، ولو دخلت بحساب Hugging Face مجاني (من غير كارت) بتبقى <b>5 دقايق</b>.
+      الصور بتاكل رصيد قليل جداً، والفيديو المتولّد بالكامل هو اللي بياكله بسرعة.
     </div>
     <details class="tok">
       <summary>عندك حساب Hugging Face؟ حط التوكن هنا (اختياري)</summary>
@@ -103,13 +137,60 @@
     </details>
   </section>
 
+  <section class="card">
+    <label class="lbl">إزاي بيشتغل</label>
+    <div class="note">
+      1. وصفك بيتترجم ويتحسّن، وبعدها بيتولّد فعلاً: الصور من موديل FLUX.1، والفيديو من LTX-Video.
+      <br>
+      2. التركيب بيحصل على جهازك (WebCodecs) — مفيش سيرفر بياخد ملفاتك، والفيديو مبيطلعش من عندنا.
+      <br>
+      3. لو اخترت «صور بس» أو «مشاهد متعددة» بصور، بتاخد صور ثابتة وحركة كاميرا ناعمة، وده اللي يخليك تطلع دقايق فيديو بدل ثواني.
+      <br>
+      مفيش زر شكله شغال وهو مش شغال، ومفيش معاينة وهمية: لو الطلب فشل هتشوف السبب الحقيقي.
+    </div>
+  </section>
+
+  <section class="card">
+    <label class="lbl">أسئلة متكررة</label>
+    <details class="tok" style="margin-top:0;border-top:0;padding-top:0">
+      <summary>الفيديو بجد مجاني؟ فين الفلوس؟</summary>
+      <div class="note" style="margin-top:8px">مفيش فلوس ومفيش اشتراك. التوليد بيحصل على سيرفرات مجانية عامة، وعشان كده فيه حد لرصيد كل زائر في اليوم، وممكن السيرفر يبقى مشغول.</div>
+    </details>
+    <details class="tok">
+      <summary>ليه الفيديو المتولّد قصير؟</summary>
+      <div class="note" style="margin-top:8px">موديل الفيديو بيطلع مقاطع قصيرة (ثواني)، وكل مقطع بياكل رصيد كبير. عشان كده الفيديو الطويل بيتبني من مشاهد كتير — والصور + حركة الكاميرا هي الطريقة الرخيصة.</div>
+    </details>
+    <details class="tok">
+      <summary>الفيديو بيطلع فيه صوت؟</summary>
+      <div class="note" style="margin-top:8px">لأ. الفيديو من غير صوت. تقدر تضيف كلام على الشاشة جوه المشاهد، وأي موسيقى تحطها بعدين في أي برنامج مونتاج.</div>
+    </details>
+    <details class="tok">
+      <summary>مين اللي بيشوف الفيديوهات اللي بعملها؟</summary>
+      <div class="note" style="margin-top:8px">محدش. التوليد بيتبعت للسيرفر كوصف نصي بس، والتركيب النهائي بيحصل على جهازك. إحنا مش بنخزن حاجة.</div>
+    </details>
+  </section>
+
+  <!-- ===================== AD SLOT: BOTTOM ===================== -->
+  <div class="ad-slot" id="ad-bottom" data-slot="bottom"></div>
+
   <footer class="note">
-    كل حاجة هنا بتتولد فعلاً: الفيديو من موديل LTX-Video، والصور من FLUX.1، والتركيب والتجميع بيحصل على جهازك. مفيش زر شكله شغال وهو مش شغال، ومفيش معاينة وهمية — لو الطلب فشل هتقولك السبب الحقيقي.
+    <div class="flinks">
+      <a href="about.html">عن الموقع</a>
+      <a href="privacy.html">سياسة الخصوصية</a>
+      <a href="contact.html">تواصل معنا</a>
+    </div>
+    S.O — استوديو فيديو AI. كل حاجة بتتولد فعلاً على موديلات مفتوحة، والتركيب على جهازك.
   </footer>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.1/dist/umd/index.js"></script>
-<script src="app.js?v=6"></script>
+<div class="consent" id="consent">
+  <p>الموقع بيستخدم تخزين محلي على جهازك (عشان يحفظ اختياراتك ورصيدك)، ولو الإعلانات اتفعّلت ممكن تستخدم كوكيز من شبكة الإعلانات. تقدر تكمّل عادي أو تقرأ <a href="privacy.html">سياسة الخصوصية</a>.</p>
+  <div class="row">
+    <button class="btn primary2" id="consentOk">تمام، كمّل</button>
+  </div>
+</div>
+
+<script src="site-config.js"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
