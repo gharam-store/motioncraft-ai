@@ -61,7 +61,8 @@ const state = {
   scenes: [],
   busy: false,
   lastBlobUrl: null,
-  lastArgs: null
+  lastArgs: null,
+  lastStillSource: ''
 };
 
 /* ----------------------------- utilities ----------------------------- */
@@ -255,40 +256,84 @@ async function spaceCall(space, api, data, onNote, timeoutMs) {
 
 /* ------------------------------ LTX call ----------------------------- */
 
-async function generateClip(promptEn, dur, seed, onNote) {
+async function ltxClip(promptEn, dur, sd, onNote) {
   const [W, H] = outSize(1280);
   const d = clamp(dur, 0.5, 8.5);
   const data = [
     promptEn, NEGATIVE, null, null, H, W, 'text-to-video',
-    Number(d.toFixed(2)), 9, seed, false, 1.0, true
+    Number(d.toFixed(2)), 9, sd, false, 1.0, true
   ];
   const out = await spaceCall(LTX_SPACE, 'text_to_video', data, onNote, 600000);
   const file = out && out[0] && out[0].video;
   if (!file || !file.url) throw new Error('no-video');
-  const blob = await fetchBlob(file.url);
-  return blob;
+  return fetchBlob(file.url);
+}
+
+/* مصدر الفيديو المجاني الوحيد المتاح من غير مفتاح هو سيرفر LTX.
+   بنعيد المحاولة مرة واحدة لو السيرفر مشغول، وبنسكت عن التكرار لو السبب رصيد. */
+async function generateClip(promptEn, dur, sd, onNote) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await ltxClip(promptEn, dur, sd, onNote);
+    } catch (e) {
+      lastErr = e;
+      const msg = String((e && e.message) || e);
+      if (/quota|exceeded|limit|rate/i.test(msg)) break;
+      if (attempt === 0) {
+        if (onNote) onNote('السيرفر مشغول، بنعيد المحاولة بعد شوية…');
+        await sleep(15000);
+      }
+    }
+  }
+  throw lastErr;
 }
 
 /* ----------------------------- FLUX call ----------------------------- */
 
-async function generateStill(promptEn, sd) {
+async function fluxStill(promptEn, sd) {
   const [W, H] = outSize(1280);
-  try {
-    const data = [promptEn, sd, false, W, H, 4];
-    const out = await spaceCall(FLUX_SPACE, 'infer', data, null, 300000);
-    const file = out && out[0];
-    if (!file || !file.url) throw new Error('no-image');
-    return await fetchBlob(file.url);
-  } catch (e) {
-    // بديل مجاني من غير أي مفتاح: Pollinations (صورة كل 45 ثانية لكل IP)
-    const url = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(promptEn).slice(0, 1200) +
-      '?width=' + W + '&height=' + H + '&nologo=true&seed=' + (sd % 100000);
-    const r = await fetch(url, { cache: 'no-store' });
-    if (!r.ok) throw e;
-    const b = await r.blob();
-    if (!b || b.size < 2000) throw e;
-    return b;
+  const data = [promptEn, sd, false, W, H, 4];
+  const out = await spaceCall(FLUX_SPACE, 'infer', data, null, 300000);
+  const file = out && out[0];
+  if (!file || !file.url) throw new Error('no-image');
+  return fetchBlob(file.url);
+}
+
+/* مصدر تاني مستقل تماماً عن رصيد Hugging Face: Pollinations (بدون مفتاح).
+   محدود بصورة كل 45 ثانية لكل IP، فبيستخدم كبديل لما FLUX يقع أو رصيده يخلص. */
+async function pollStill(promptEn, sd) {
+  const [W, H] = outSize(1280);
+  const url = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(promptEn).slice(0, 1200) +
+    '?width=' + W + '&height=' + H + '&nologo=true&seed=' + (sd % 100000);
+  const r = await fetch(url, { cache: 'no-store' });
+  if (!r.ok) throw new Error('poll ' + r.status);
+  const b = await r.blob();
+  if (!b || b.size < 2000) throw new Error('poll empty');
+  return b;
+}
+
+const IMAGE_PROVIDERS = [
+  { label: 'FLUX schnell', run: fluxStill },
+  { label: 'Pollinations', run: pollStill }
+];
+
+async function generateStill(promptEn, sd, onNote) {
+  let lastErr = null;
+  for (let i = 0; i < IMAGE_PROVIDERS.length; i++) {
+    const prov = IMAGE_PROVIDERS[i];
+    try {
+      const b = await prov.run(promptEn, sd);
+      state.lastStillSource = prov.label;
+      return b;
+    } catch (e) {
+      lastErr = e;
+      if (i + 1 < IMAGE_PROVIDERS.length && onNote) {
+        onNote('مصدر الصور «' + prov.label + '» مش متاح، بنجرّب «' + IMAGE_PROVIDERS[i + 1].label + '»…');
+      }
+    }
   }
+  throw lastErr || new Error('no-image');
 }
 
 async function fetchBlob(url) {
@@ -879,7 +924,7 @@ async function runScenes() {
           reuseLeft--;
         } else {
           note('مشهد ' + (i + 1) + ' من ' + n + ': بنولّد الصورة…');
-          w.still = await generateStill(w.promptEn, seed());
+          w.still = await generateStill(w.promptEn, seed(), (m) => note('مشهد ' + (i + 1) + ': ' + m));
           lastStill = w.still;
           reuseLeft = 2;
           bump();
@@ -1128,4 +1173,4 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 if (typeof window !== 'undefined') {
   window.__mc = { assemble, buildAssemblyArgs, makeCaptionPng, getFFmpeg };
-      }
+}
