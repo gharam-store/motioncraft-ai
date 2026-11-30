@@ -332,15 +332,28 @@ async function fluxStill(promptEn, sd) {
 
 /* مصدر تاني مستقل تماماً عن رصيد Hugging Face: Pollinations (بدون مفتاح).
    محدود بصورة كل 45 ثانية لكل IP، فبيستخدم كبديل لما FLUX يقع أو رصيده يخلص. */
-async function pollStill(promptEn, sd) {
+async function pollStill(promptEn, sd, onNote) {
   const [W, H] = stillSize();
   const url = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(promptEn).slice(0, 1200) +
     '?width=' + W + '&height=' + H + '&nologo=true&seed=' + (sd % 100000);
-  const r = await fetch(url, { cache: 'no-store' });
-  if (!r.ok) throw new Error('poll ' + r.status);
-  const b = await r.blob();
-  if (!b || b.size < 2000) throw new Error('poll empty');
-  return b;
+  let last = '';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const r = await fetch(url, { cache: 'no-store' });
+    if (r.ok) {
+      const b = await r.blob();
+      if (b && b.size > 2000) return b;
+      last = 'poll empty';
+    } else {
+      last = 'poll ' + r.status;
+      if (![402, 429, 500, 502, 503].includes(r.status)) throw new Error(last);
+      let wait = 20;
+      const ra = r.headers.get('retry-after');
+      if (ra && !isNaN(Number(ra))) wait = Math.min(45, Math.max(8, Number(ra)));
+      if (onNote && attempt < 2) onNote('المصدر البديل مشغول، بنستنى ' + wait + ' ث ونعيد…');
+      await sleep(wait * 1000);
+    }
+  }
+  throw new Error(last || 'poll failed');
 }
 
 const IMAGE_PROVIDERS = [
@@ -353,7 +366,7 @@ async function generateStill(promptEn, sd, onNote) {
   for (let i = 0; i < IMAGE_PROVIDERS.length; i++) {
     const prov = IMAGE_PROVIDERS[i];
     try {
-      const b = await prov.run(promptEn, sd);
+      const b = await prov.run(promptEn, sd, onNote);
       state.lastStillSource = prov.label;
       return b;
     } catch (e) {
@@ -697,6 +710,7 @@ function humanError(err) {
   if (/space-error|space-empty|no-video|no-image/.test(raw)) {
     return 'الموديل رجع من غير نتيجة. غالباً الرصيد خلص أو السيرفر مشغول. جرّب تاني، ولو اتكرر استنى شوية.';
   }
+  if (/^poll/.test(raw)) return 'مصدر الصور البديل مشغول دلوقتي (حد مجاني لكل جهاز). استنى دقيقة وجرّب تاني، أو جرّب وصف أقصر.';
   if (/translate/.test(raw)) return 'مقدرتش أترجم الوصف للإنجليزي (خدمة الترجمة المجانية محدودة). هستخدم وصفك زي ما هو.';
   if (/Failed to fetch|NetworkError|Load failed/.test(raw)) return 'مش قادر أوصل للسيرفر. اتأكد من النت وجرّب تاني.';
   if (/no-webcodecs|no-avc/.test(raw)) return 'المتصفح ده مش بيدعم تركيب الفيديو (WebCodecs). جرّب كروم على أندرويد أو سفاري 17+، أو نزّل مشهد واحد بدل مشاهد متعددة.';
@@ -1236,4 +1250,4 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 if (typeof window !== 'undefined') {
   window.__mc = { assemble, buildAssemblyArgs, makeCaptionPng, getFFmpeg };
-                                                         }
+                         }
