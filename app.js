@@ -607,9 +607,12 @@ function clearError() { const e = $('#progressCard .err'); if (e) e.remove(); }
 
 function seed() { return Math.floor(Math.random() * 2147483646) + 1; }
 
+let trFailedAt = 0;
 async function translateSafe(text) {
+  if (!hasArabic(text)) return text;
+  if (Date.now() - trFailedAt < 60000) return text; // الخدمة المجانية بتسمح بطلب كل 45 ثانية
   try { return await toEnglish(text); }
-  catch (e) { note('مقدرتش أترجم — هبعت الوصف زي ما هو.'); return text; }
+  catch (e) { trFailedAt = Date.now(); note('مقدرتش أترجم دلوقتي (خدمة الترجمة المجانية بتسمح بطلب كل 45 ثانية) — هبعت الوصف زي ما هو.'); return text; }
 }
 
 async function runSingle() {
@@ -662,13 +665,21 @@ async function runScenes() {
 
   const work = [];
   let lastStill = null;
-  const needTranslate = hasArabic(base) || state.scenes.some(s => hasArabic(s.prompt));
+
+  // ترجمة واحدة للوصف الأساسي، وبعدها ترجمة كل مشهد عنده وصف خاص بس
+  const styleEn = STYLES[state.style] && STYLES[state.style].en ? STYLES[state.style].en + ', ' : '';
+  const motionEn = MOTIONS[state.motion] ? ', ' + MOTIONS[state.motion].en : '';
+  const baseEn = base ? await translateSafe(styleEn + base) : styleEn.replace(/,\s*$/, '');
 
   for (let i = 0; i < n; i++) {
     const s = state.scenes[i];
-    const arPrompt = buildPrompt(base, s);
-    let en;
-    try { en = await toEnglish(arPrompt); } catch (e) { en = arPrompt; }
+    let en = baseEn;
+    if (s.prompt && s.prompt.trim()) {
+      const own = await translateSafe(s.prompt.trim());
+      en = (baseEn ? baseEn + ', ' : '') + own;
+    }
+    if (s.type === 'ai' && CAMERAS[s.camera]) en += ', ' + CAMERAS[s.camera].en;
+    en += motionEn;
     work.push({ scene: s, promptEn: en, still: null, clip: null });
   }
   stepState(0, 'done');
@@ -699,15 +710,27 @@ async function runScenes() {
     }
   } catch (e) {
     renderEstimate();
+    const doneCount = work.filter(w => w.still || w.clip).length;
+    if (doneCount > 0) {
+      state.partialWork = work.filter(w => w.still || w.clip);
+      state.partialSize = [W, H];
+      offerPartial(doneCount, n);
+    }
     throw e;
   }
   stepState(1, 'done');
 
+  const blob = await assembleWork(work, W, H, n + ' مشهد');
+  quotaAdd(countCalls().sec);
+  return blob;
+}
+
+async function assembleWork(work, W, H, label) {
   stepState(2, 'active');
   note('بنكتب الكلام على الصور…');
-  for (let i = 0; i < n; i++) {
-    const s = state.scenes[i];
-    if (s.caption && s.caption.trim()) {
+  for (let i = 0; i < work.length; i++) {
+    const s = work[i].scene;
+    if (s.caption && s.caption.trim() && !work[i].captionBlob) {
       work[i].captionBlob = await makeCaptionPng(s.caption.trim(), W, H);
     }
   }
@@ -715,7 +738,7 @@ async function runScenes() {
 
   stepState(3, 'active');
   note('بنجهّز ffmpeg… أول مرة بينزّل حوالي 32 ميجا مرة واحدة.');
-  const scenesForFF = work.map((w, i) => ({
+  const scenesForFF = work.map((w) => ({
     type: w.scene.type === 'ai' ? 'ai' : 'image',
     dur: w.scene.dur,
     camera: w.scene.camera,
@@ -724,6 +747,9 @@ async function runScenes() {
     hasCaption: !!w.captionBlob,
     captionBlob: w.captionBlob
   }));
+
+  const total = scenesForFF.reduce((a, s) => a + s.dur, 0) -
+    (state.transition === 'none' ? 0 : T_FADE * Math.max(0, scenesForFF.length - 1));
 
   const blob = await assemble(scenesForFF, {
     W: W, H: H, fps: 24,
@@ -734,9 +760,32 @@ async function runScenes() {
   stepState(3, 'done');
   setBar(1);
   const url = URL.createObjectURL(blob);
-  showResult(url, blob, n + ' مشهد · ' + fmtSec(totalDuration()) + 'ث · ' + state.aspect, null);
+  showResult(url, blob, label + ' · ' + fmtSec(total) + 'ث · ' + state.aspect, null);
   note('خلص. الملف ' + (blob.size / 1024 / 1024).toFixed(2) + ' ميجا.');
-  quotaAdd(countCalls().sec);
+  return blob;
+}
+
+function offerPartial(doneCount, n) {
+  const old = $('#partialBtn');
+  if (old) old.remove();
+  const b = document.createElement('button');
+  b.id = 'partialBtn';
+  b.className = 'primary';
+  b.style.marginTop = '12px';
+  b.textContent = 'كمّل بالفيديو من اللي اتولّد (' + doneCount + ' من ' + n + ' مشهد)';
+  b.onclick = async () => {
+    b.disabled = true;
+    b.remove();
+    clearError();
+    try {
+      steps(['تجهيز الكلام', 'تجميع الفيديو MP4 على جهازك']);
+      stepState(0, 'done');
+      await assembleWork(state.partialWork, state.partialSize[0], state.partialSize[1], doneCount + ' مشهد');
+    } catch (e) {
+      showError(humanError(e));
+    }
+  };
+  $('#progressCard').appendChild(b);
 }
 
 function showResult(url, blob, meta, ms) {
@@ -887,4 +936,7 @@ if (typeof document !== 'undefined') {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { buildAssemblyArgs, cameraExpr, SIZES };
-            }
+}
+if (typeof window !== 'undefined') {
+  window.__mc = { assemble, buildAssemblyArgs, makeCaptionPng, getFFmpeg };
+}
