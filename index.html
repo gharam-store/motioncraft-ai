@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>موشن كرافت AI — فيديو حقيقي من وصفك</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 48 48" width="44" height="44"><rect x="3" y="8" width="42" height="32" rx="8" fill="none" stroke="#e8b04b" stroke-width="3"/><path d="M20 18l10 6-10 6z" fill="#e8b04b"/></svg>
+    </div>
+    <h1>موشن كرافت AI</h1>
+    <p class="tag">اكتب وصفك، وطلع فيديو MP4 حقيقي — مجاناً ومن غير أي مفتاح مدفوع</p>
+  </header>
+
+  <div class="seg modebar" id="modeBar">
+    <button data-mode="single" class="on">مشهد واحد</button>
+    <button data-mode="scenes">مشاهد متعددة</button>
+  </div>
+
+  <section class="card">
+    <label class="lbl" for="prompt">الوصف — اكتب بالعربي أو الإنجليزي</label>
+    <textarea id="prompt" placeholder="مثال: قطة صغيرة بتلعب بصوف في أوضة دافية، نور الشمس داخل من الشباك"></textarea>
+    <div class="hint" id="trHint" hidden></div>
+  </section>
+
+  <section class="card" id="scenesCard" hidden>
+    <div class="row-between">
+      <label class="lbl" style="margin:0">المشاهد</label>
+      <button class="btn small" id="addScene">+ مشهد</button>
+    </div>
+    <div class="timeline" id="timeline" aria-hidden="true"></div>
+    <div id="sceneList"></div>
+    <div class="note" id="sceneInfo"></div>
+  </section>
+
+  <section class="card">
+    <label class="lbl">المقاس</label>
+    <div class="chips" id="aspectChips">
+      <button class="chip on" data-aspect="9:16">9:16 — ريلز/شورتس</button>
+      <button class="chip" data-aspect="16:9">16:9 — يوتيوب</button>
+      <button class="chip" data-aspect="1:1">1:1 — مربع</button>
+    </div>
+
+    <label class="lbl" style="margin-top:16px" id="durLabel">المدة</label>
+    <div class="chips" id="durChips"></div>
+
+    <label class="lbl" style="margin-top:16px">النمط</label>
+    <div class="chips" id="styleChips"></div>
+
+    <label class="lbl" style="margin-top:16px">قوة الحركة</label>
+    <div class="chips" id="motionChips"></div>
+
+    <label class="lbl" style="margin-top:16px">الجودة</label>
+    <div class="chips" id="qualityChips">
+      <button class="chip on" data-q="fast">أسرع — رصيد أقل</button>
+      <button class="chip" data-q="good">أحلى — رصيد أكتر</button>
+    </div>
+  </section>
+
+  <div class="est" id="estimate"></div>
+
+  <button class="primary" id="goBtn">اعمل الفيديو</button>
+
+  <section class="card" id="progressCard" hidden>
+    <ul class="steps" id="steps"></ul>
+    <div class="bar"><div id="bar"></div></div>
+    <div class="note" id="progNote"></div>
+  </section>
+
+  <section class="card" id="resultCard" hidden>
+    <video id="resultVideo" controls playsinline loop></video>
+    <div class="note" id="resultMeta" style="margin-top:10px"></div>
+    <div class="row">
+      <a class="btn primary2" id="downloadBtn" download="motioncraft.mp4">حمّل MP4</a>
+      <button class="btn" id="againBtn">اعمل تاني</button>
+    </div>
+    <div class="note" style="margin-top:10px">لو التحميل مفتحش على الموبايل: دوس مطوّل على الفيديو واختار «تنزيل».</div>
+  </section>
+
+  <section class="card">
+    <label class="lbl">رصيدك المجاني (تقدير محلي على الجهاز ده)</label>
+    <div class="note" id="quotaLine"></div>
+    <div class="note" style="margin-top:8px">
+      كل زائر عنده رصيد GPU مجاني <b>دقيقتين في اليوم</b> على سيرفرات Hugging Face. لو دخلت بحساب Hugging Face مجاني (من غير كارت) الرصيد يبقى <b>5 دقايق</b>. ده رقم من عندهم مش من عندنا، وإحنا مش بنقدر نقراه — إحنا بس بنحسب تقدير محلي.
+    </div>
+    <details class="tok">
+      <summary>عندك حساب Hugging Face؟ حط التوكن هنا (اختياري)</summary>
+      <input id="token" type="password" placeholder="hf_..." autocomplete="off">
+      <div class="row" style="margin-top:8px">
+        <button class="btn small" id="saveToken">احفظ</button>
+        <button class="btn small" id="clearToken">امسح</button>
+      </div>
+      <div class="note" style="margin-top:8px">اعمل توكن من <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">huggingface.co/settings/tokens</a> واختار صلاحية Read. التوكن بيتخزن على جهازك بس.</div>
+    </details>
+  </section>
+
+  <footer class="note">
+    كل حاجة هنا بتتولد فعلاً: الفيديو من موديل LTX-Video، والصور من FLUX.1، والتركيب والتجميع بيحصل على جهازك. مفيش زر شكله شغال وهو مش شغال، ومفيش معاينة وهمية — لو الطلب فشل هتقولك السبب الحقيقي.
+  </footer>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.1/dist/umd/index.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
