@@ -90,6 +90,7 @@
   </section>
 
   <div class="est" id="estimate"></div>
+  <div class="est" id="tokShortcut"><a href="#tokBox">الفيديو مش راضي يشتغل؟ ضيفي توكن Hugging Face (مجاني) ←</a></div>
 
   <button class="primary" id="goBtn">اعمل الفيديو</button>
 
@@ -131,15 +132,22 @@
       <br>
       لو سيرفر الصور وقع أو رصيده خلص، الموقع بيجرّب مصدر تاني تلقائياً (Pollinations، من غير أي حساب)؛ أبطأ شوية، بس مش بياكل من رصيد Hugging Face.
     </div>
-    <details class="tok">
-      <summary>عندك حساب Hugging Face؟ حط التوكن هنا (اختياري)</summary>
+    <div class="tokbox" id="tokBox">
+      <div class="row-between" style="margin-bottom:8px">
+        <b style="font-size:13.5px">توكن Hugging Face (مجاني) · بيرفع الحد</b>
+        <span class="note" id="tokState">مش محطوط</span>
+      </div>
       <input id="token" type="password" placeholder="hf_..." autocomplete="off">
       <div class="row" style="margin-top:8px">
         <button class="btn small" id="saveToken">احفظ</button>
         <button class="btn small" id="clearToken">امسح</button>
       </div>
-      <div class="note" style="margin-top:8px">اعمل توكن من <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">huggingface.co/settings/tokens</a> واختار صلاحية Read. التوكن بيتخزن على جهازك بس.</div>
-    </details>
+      <div class="note" style="margin-top:8px">
+        اعمل توكن بصلاحية Read من
+        <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">huggingface.co/settings/tokens</a>
+        وحطه هنا: بيرفع حد السيرفر من دقيقتين لـ5 دقايق في اليوم، والتوكن بيتخزن على جهازك بس.
+      </div>
+    </div>
     <details class="tok">
       <summary>وضع المالك</summary>
       <div class="note" style="margin-top:8px">
@@ -210,6 +218,6 @@
 </div>
 
 <script src="site-config.js"></script>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>
