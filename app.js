@@ -8,6 +8,7 @@
 const LTX_SPACE  = 'lightricks-ltx-video-distilled.hf.space';
 const FLUX_SPACE = 'black-forest-labs-flux-1-schnell.hf.space';
 const CORE_BASE  = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd';
+const FFMPEG_BASE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/umd';
 const NEGATIVE   = 'worst quality, inconsistent motion, blurry, jittery, distorted, watermark, text, subtitles, deformed, extra limbs';
 
 const SIZES = {
@@ -249,7 +250,8 @@ async function getFFmpeg(onProgress) {
   ff.on('progress', (e) => { if (ffmpegProgress) ffmpegProgress(e.progress || 0); });
   await ff.load({
     coreURL: await toBlobURL(CORE_BASE + '/ffmpeg-core.js', 'text/javascript'),
-    wasmURL: await toBlobURL(CORE_BASE + '/ffmpeg-core.wasm', 'application/wasm')
+    wasmURL: await toBlobURL(CORE_BASE + '/ffmpeg-core.wasm', 'application/wasm'),
+    classWorkerURL: await toBlobURL(FFMPEG_BASE + '/814.ffmpeg.js', 'text/javascript')
   });
   ffmpegInstance = ff;
   return ff;
