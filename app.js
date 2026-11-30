@@ -339,35 +339,141 @@ function buildAssemblyArgs(scenes, opts) {
 }
 
 async function assemble(scenes, opts, onProgress) {
-  const ff = await getFFmpeg(onProgress);
-  const { fetchFile } = FFmpegUtil;
-  const args = buildAssemblyArgs(scenes, opts);
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
+    throw new Error('no-webcodecs');
+  }
+  const mod = await import('https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.1/build/mp4-muxer.mjs');
+  const Muxer = mod.Muxer, ArrayBufferTarget = mod.ArrayBufferTarget;
 
-  for (let i = 0; i < scenes.length; i++) {
-    const s = scenes[i];
+  const W = opts.W, H = opts.H, fps = opts.fps || 24;
+  const T = opts.transition === 'none' ? 0 : T_FADE;
+
+  const starts = [];
+  let acc = 0;
+  scenes.forEach((s, i) => {
+    starts.push(acc);
+    acc += s.dur - (i < scenes.length - 1 ? T : 0);
+  });
+  const total = acc;
+  const totalFrames = Math.max(1, Math.round(total * fps));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  // جهّز المصادر
+  const src = [];
+  for (const s of scenes) {
     if (s.type === 'image') {
-      await ff.writeFile('s' + i + '.jpg', await fetchFile(s.stillBlob));
+      const bmp = await createImageBitmap(s.stillBlob);
+      src.push({ kind: 'image', bmp: bmp });
     } else {
-      await ff.writeFile('c' + i + '.mp4', await fetchFile(s.clipBlob));
-    }
-    if (s.hasCaption && s.captionBlob) {
-      await ff.writeFile('k' + i + '.png', await fetchFile(s.captionBlob));
+      const v = document.createElement('video');
+      v.src = URL.createObjectURL(s.clipBlob);
+      v.muted = true; v.playsInline = true; v.preload = 'auto';
+      await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('video-decode')); });
+      src.push({ kind: 'video', v: v });
     }
   }
+  const caps = [];
+  for (const s of scenes) caps.push(s.hasCaption && s.captionBlob ? await createImageBitmap(s.captionBlob) : null);
 
-  const code = await ff.exec(args);
-  if (code !== 0) throw new Error('ffmpeg exit ' + code);
+  const muxer = new Muxer({
+    target: new ArrayBufferTarget(),
+    video: { codec: 'avc', width: W, height: H },
+    fastStart: 'in-memory'
+  });
+  let encError = null;
+  const encoder = new VideoEncoder({
+    output: (chunk, meta) => { try { muxer.addVideoChunk(chunk, meta); } catch (e) { encError = e; } },
+    error: (e) => { encError = e; }
+  });
+  const bitrate = Math.max(800000, Math.round(W * H * fps * 0.10));
+  const cfg = { codec: 'avc1.42001f', width: W, height: H, bitrate: bitrate, framerate: fps };
+  const support = await VideoEncoder.isConfigSupported(cfg);
+  if (!support.supported) throw new Error('no-avc');
+  encoder.configure(cfg);
 
-  const data = await ff.readFile('out.mp4');
-  const blob = new Blob([data.buffer], { type: 'video/mp4' });
+  const frameUs = Math.round(1e6 / fps);
 
-  for (let i = 0; i < scenes.length; i++) {
-    try { await ff.deleteFile('s' + i + '.jpg'); } catch (e) {}
-    try { await ff.deleteFile('c' + i + '.mp4'); } catch (e) {}
-    try { await ff.deleteFile('k' + i + '.png'); } catch (e) {}
+  for (let f = 0; f < totalFrames; f++) {
+    const t = f / fps;
+    let i = 0;
+    for (let k = 0; k < scenes.length; k++) if (t >= starts[k]) i = k;
+    const local = t - starts[i];
+
+    await drawScene(ctx, scenes[i], src[i], local, W, H);
+
+    const overlapStart = scenes[i].dur - T;
+    if (i + 1 < scenes.length && T > 0 && local > overlapStart) {
+      const p = Math.min(1, (local - overlapStart) / T);
+      const local2 = t - starts[i + 1];
+      ctx.save();
+      ctx.globalAlpha = p;
+      await drawScene(ctx, scenes[i + 1], src[i + 1], local2, W, H);
+      ctx.restore();
+    }
+    if (caps[i]) ctx.drawImage(caps[i], 0, 0, W, H);
+
+    if (encError) throw encError;
+    const frame = new VideoFrame(canvas, { timestamp: Math.round(f * frameUs), duration: frameUs });
+    encoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
+    frame.close();
+
+    if (f % 8 === 0) {
+      if (onProgress) onProgress(f / totalFrames);
+      await new Promise(r => setTimeout(r, 0));
+    }
   }
-  try { await ff.deleteFile('out.mp4'); } catch (e) {}
-  return blob;
+  await encoder.flush();
+  encoder.close();
+  if (encError) throw encError;
+  muxer.finalize();
+  return new Blob([muxer.target.buffer], { type: 'video/mp4' });
+}
+
+function coverRect(iw, ih, W, H, zoom, panX, panY) {
+  const base = Math.max(W / iw, H / ih);
+  const s = base * zoom;
+  const dw = iw * s, dh = ih * s;
+  let dx = (W - dw) / 2, dy = (H - dh) / 2;
+  if (panX !== null) dx = (W - dw) * panX;
+  if (panY !== null) dy = (H - dh) * panY;
+  return { dx: dx, dy: dy, dw: dw, dh: dh };
+}
+
+async function drawScene(ctx, scene, source, local, W, H) {
+  const dur = Math.max(0.2, scene.dur);
+  const p = Math.min(1, Math.max(0, local / dur));
+  const amt = state.motion === 'calm' ? 0.12 : state.motion === 'fast' ? 0.30 : 0.20;
+  let zoom = 1, panX = null, panY = null;
+  switch (scene.camera) {
+    case 'zoom_in': zoom = 1 + amt * p; break;
+    case 'zoom_out': zoom = 1 + amt * (1 - p); break;
+    case 'pan_right': zoom = 1.18; panX = p; break;
+    case 'pan_left': zoom = 1.18; panX = 1 - p; break;
+    case 'pan_up': zoom = 1.18; panY = 1 - p; break;
+    default: break;
+  }
+  if (source.kind === 'image') {
+    const r = coverRect(source.bmp.width, source.bmp.height, W, H, zoom, panX, panY);
+    ctx.drawImage(source.bmp, r.dx, r.dy, r.dw, r.dh);
+  } else {
+    const v = source.v;
+    const target = Math.min(local, Math.max(0, (v.duration || dur) - 0.05));
+    if (Math.abs(v.currentTime - target) > 0.02) {
+      await new Promise((res) => {
+        let done = false;
+        const finish = () => { if (done) return; done = true; v.removeEventListener('seeked', finish); res(); };
+        v.addEventListener('seeked', finish);
+        try { v.currentTime = target; } catch (e) { finish(); }
+        setTimeout(finish, 600);
+      });
+    }
+    const vw = v.videoWidth || W, vh = v.videoHeight || H;
+    const r = coverRect(vw, vh, W, H, zoom, panX, panY);
+    ctx.drawImage(v, r.dx, r.dy, r.dw, r.dh);
+  }
 }
 
 /* ----------------------------- captions ------------------------------ */
@@ -436,6 +542,8 @@ function humanError(err) {
   }
   if (/translate/.test(raw)) return 'مقدرتش أترجم الوصف للإنجليزي (خدمة الترجمة المجانية محدودة). هستخدم وصفك زي ما هو.';
   if (/Failed to fetch|NetworkError|Load failed/.test(raw)) return 'مش قادر أوصل للسيرفر. اتأكد من النت وجرّب تاني.';
+  if (/no-webcodecs|no-avc/.test(raw)) return 'المتصفح ده مش بيدعم تركيب الفيديو (WebCodecs). جرّب كروم على أندرويد أو سفاري 17+، أو نزّل مشهد واحد بدل مشاهد متعددة.';
+  if (/video-decode/.test(raw)) return 'مش عارف أقرا واحد من فيديوهات المشاهد. جرّب تعمل المشهد تاني.';
   if (/ffmpeg exit/.test(raw)) return 'التجميع فشل على الجهاز: ' + raw + '. جرّب مشاهد أقل أو مدة أقل.';
   return 'حصل خطأ: ' + raw.slice(0, 200);
 }
@@ -739,7 +847,7 @@ async function assembleWork(work, W, H, label) {
   stepState(2, 'done');
 
   stepState(3, 'active');
-  note('بنجهّز ffmpeg… أول مرة بينزّل حوالي 32 ميجا مرة واحدة.');
+  note('بنركّب الفيديو على جهازك (من غير أي سيرفر)…');
   const scenesForFF = work.map((w) => ({
     type: w.scene.type === 'ai' ? 'ai' : 'image',
     dur: w.scene.dur,
