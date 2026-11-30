@@ -1,8 +1,9 @@
 'use strict';
 
 /* ------------------------------------------------------------------ *
- * MotionCraft AI — كل التوليد حقيقي: LTX-Video (فيديو) + FLUX (صور)
- * عبر Hugging Face Spaces المجانية، والتجميع بـ ffmpeg.wasm على الجهاز.
+ * S.O — استوديو فيديو AI
+ * التوليد حقيقي: LTX-Video (فيديو) + FLUX (صور) عبر Hugging Face Spaces المجانية،
+ * والتجميع على الجهاز بـ WebCodecs + mp4-muxer (من غير سيرفر ومن غير رفع ملفات).
  * ------------------------------------------------------------------ */
 
 const LTX_SPACE  = 'lightricks-ltx-video-distilled.hf.space';
@@ -85,9 +86,23 @@ function quotaAdd(s) { lsSet(quotaKey(), String(Math.round(quotaUsed() + s))); r
 function renderQuota() {
   const used = quotaUsed();
   const limit = state.token ? 300 : 120;
-  $('#quotaLine').textContent =
-    'استهلكت تقديرياً ' + used + ' ثانية من ' + limit + ' ثانية النهارده (' +
-    Math.max(0, limit - used) + ' فاضلة تقريباً). التقدير ده من عندنا، الرقم الحقيقي على سيرفرات Hugging Face.';
+  const left = Math.max(0, limit - used);
+  const pct = Math.min(100, Math.round((used / limit) * 100));
+  const fill = $('#qFill');
+  if (fill) fill.style.width = pct + '%';
+  const u = $('#qUsed'), l = $('#qLeft');
+  if (u) u.textContent = 'اتستهلك: ~' + used + ' ث من ' + limit + ' ث';
+  if (l) l.textContent = 'فاضل: ~' + left + ' ث';
+
+  const stills = Math.floor(left / 3);
+  const aiClips = Math.floor(left / 14.4);
+  const aiSec = aiClips * 4;
+  const stillSec = Math.round(stills * 2 * 4.5);
+  let line = 'من الرصيد الفاضل: حوالي ' + aiSec + ' ثانية فيديو AI كامل';
+  if (stills > 0) line += ' — أو ' + stills + ' صورة تقدر تعمل منها حوالي ' + stillSec + ' ثانية فيديو بحركة كاميرا';
+  line += '. الأرقام تقدير من عندنا، الرقم الحقيقي عند Hugging Face.';
+  const ql = $('#quotaLine');
+  if (ql) ql.textContent = line;
 }
 
 /* ------------------------------- sizes ------------------------------- */
@@ -221,13 +236,24 @@ async function generateClip(promptEn, dur, seed, onNote) {
 
 /* ----------------------------- FLUX call ----------------------------- */
 
-async function generateStill(promptEn, seed) {
+async function generateStill(promptEn, sd) {
   const [W, H] = outSize(1280);
-  const data = [promptEn, seed, false, W, H, 4];
-  const out = await spaceCall(FLUX_SPACE, 'infer', data, null, 300000);
-  const file = out && out[0];
-  if (!file || !file.url) throw new Error('no-image');
-  return fetchBlob(file.url);
+  try {
+    const data = [promptEn, sd, false, W, H, 4];
+    const out = await spaceCall(FLUX_SPACE, 'infer', data, null, 300000);
+    const file = out && out[0];
+    if (!file || !file.url) throw new Error('no-image');
+    return await fetchBlob(file.url);
+  } catch (e) {
+    // بديل مجاني من غير أي مفتاح: Pollinations (صورة كل 45 ثانية لكل IP)
+    const url = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(promptEn).slice(0, 1200) +
+      '?width=' + W + '&height=' + H + '&nologo=true&seed=' + (sd % 100000);
+    const r = await fetch(url, { cache: 'no-store' });
+    if (!r.ok) throw e;
+    const b = await r.blob();
+    if (!b || b.size < 2000) throw e;
+    return b;
+  }
 }
 
 async function fetchBlob(url) {
@@ -558,7 +584,8 @@ function renderChips() {
     '<button class="chip' + (state.motion === k ? ' on' : '') + '" data-motion="' + k + '">' + MOTIONS[k].label + '</button>'
   ).join('');
 
-  const durChips = state.mode === 'single' ? [2, 3, 4, 6, 8] : [30, 60, 120];
+  const durChips = state.mode === 'single' ? [2, 3, 4, 6, 8]
+    : (state.mode === 'stills' ? [30, 60, 90, 120] : [30, 60, 120]);
   $('#durLabel').textContent = state.mode === 'single' ? 'المدة (ثانية)' : 'مدة الفيديو النهائية';
   $('#durChips').innerHTML = durChips.map(d =>
     '<button class="chip' + ((state.mode === 'single' ? state.duration : state.target) === d ? ' on' : '') +
@@ -617,7 +644,7 @@ function renderScenes() {
       '</div>' +
       '<textarea data-f="prompt" placeholder="وصف المشهد (لو فاضي هياخد الوصف الأساسي)"></textarea>' +
       '<div class="mini">' +
-      '<select data-f="type">' +
+      '<select data-f="type"' + (state.mode === 'stills' ? ' disabled' : '') + '>' +
       '<option value="image">صورة متحركة (رخيص)</option>' +
       '<option value="ai">فيديو AI (رصيد أكتر)</option>' +
       '</select>' +
@@ -650,7 +677,7 @@ function countCalls() {
   const ai = scenes.filter(s => s.type === 'ai');
   const img = scenes.filter(s => s.type === 'image');
   let stills = img.length;
-  if (state.reuse && img.length > 6) stills = Math.ceil(img.length / 2);
+  if (state.reuse && img.length > 3) stills = Math.ceil(img.length / 3);
   let sec = stills * 3;
   ai.forEach(s => { sec += 4 + Math.min(s.dur, 8.5) * 2.6; });
   if (state.mode === 'single') sec = 4 + state.duration * 2.6;
@@ -661,11 +688,11 @@ function renderEstimate() {
   const c = countCalls();
   let txt;
   if (state.mode === 'single') {
-    txt = 'تقدير: ~' + c.sec + ' ثانية من رصيدك المجاني (120 ثانية في اليوم لكل زائر).';
+    txt = 'تقدير: ~' + c.sec + ' ث من رصيدك المجاني (حوالي 120 ث في اليوم لكل زائر). الفيديو المتولّد بالكامل هو اللي بياكل الرصيد بسرعة.';
   } else {
-    txt = 'تقدير: ~' + c.sec + ' ثانية من رصيدك (' + c.stills + ' صورة + ' + c.ai +
-      ' فيديو AI). الرصيد المجاني 120 ثانية في اليوم لكل زائر.';
-    if (c.ai > 0) txt += ' المشاهد اللي نوعها «فيديو AI» هي اللي بتاكل الرصيد، «صورة متحركة» رخيصة.';
+    txt = 'تقدير: ~' + c.sec + ' ث من رصيدك (' + c.stills + ' صورة + ' + c.ai + ' فيديو AI) لفيديو ' + fmtSec(totalDuration()) + ' ث.';
+    if (c.ai > 0) txt += ' المشاهد اللي نوعها «فيديو AI» هي اللي بتاكل الرصيد.';
+    else txt += ' الصور رخيصة، والطريقة دي بتخليك تطلع دقايق فيديو مش ثواني.';
   }
   $('#estimate').textContent = txt;
 }
@@ -673,9 +700,11 @@ function renderEstimate() {
 function setMode(m) {
   state.mode = m;
   $$('#modeBar button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
-  $('#scenesCard').hidden = m !== 'scenes';
-  if (m === 'scenes') {
+  $('#scenesCard').hidden = m === 'single';
+  if (m === 'stills' && state.target < 30) state.target = 60;
+  if (m !== 'single') {
     if (!state.scenes.length) rebuildScenes();
+    if (m === 'stills') state.scenes.forEach(s => { s.type = 'image'; });
     renderScenes();
   }
   renderChips();
@@ -774,7 +803,7 @@ async function runScenes() {
   setBar(0.02);
 
   const work = [];
-  let lastStill = null;
+  let lastStill = null, reuseLeft = 0;
 
   // ترجمة واحدة للوصف الأساسي، وبعدها ترجمة كل مشهد عنده وصف خاص بس
   const styleEn = STYLES[state.style] && STYLES[state.style].en ? STYLES[state.style].en + ', ' : '';
@@ -808,12 +837,15 @@ async function runScenes() {
         w.clip = await generateClip(w.promptEn, s.dur, seed(), (m) => note('مشهد ' + (i + 1) + ': ' + m));
         bump();
       } else {
-        if (state.reuse && i > 0 && lastStill && state.scenes[i - 1].type === 'image' && i % 2 === 0) {
+        if (state.reuse && lastStill && reuseLeft > 0) {
+          note('مشهد ' + (i + 1) + ' من ' + n + ': بنعيد استخدام الصورة اللي قبلها بحركة كاميرا تانية…');
           w.still = lastStill;
+          reuseLeft--;
         } else {
           note('مشهد ' + (i + 1) + ' من ' + n + ': بنولّد الصورة…');
           w.still = await generateStill(w.promptEn, seed());
           lastStill = w.still;
+          reuseLeft = 2;
           bump();
         }
       }
@@ -1049,4 +1081,4 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 if (typeof window !== 'undefined') {
   window.__mc = { assemble, buildAssemblyArgs, makeCaptionPng, getFFmpeg };
-}
+  }
