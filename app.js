@@ -281,7 +281,7 @@ async function generateClip(promptEn, dur, sd, onNote) {
     } catch (e) {
       lastErr = e;
       const msg = String((e && e.message) || e);
-      if (/quota|exceeded|limit|rate/i.test(msg)) break;
+      if ((e && e.fast) || /quota|exceeded|limit|rate/i.test(msg)) break;
       if (attempt === 0) {
         if (onNote) onNote('السيرفر مشغول، بنعيد المحاولة بعد شوية…');
         await sleep(15000);
@@ -1193,4 +1193,4 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 if (typeof window !== 'undefined') {
   window.__mc = { assemble, buildAssemblyArgs, makeCaptionPng, getFFmpeg };
-    }
+}
