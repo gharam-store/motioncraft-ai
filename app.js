@@ -60,6 +60,7 @@ const state = {
   transition: 'fade',
   reuse: true,
   token: '',
+  tokenPersist: false,
   scenes: [],
   busy: false,
   lastBlobUrl: null,
@@ -119,7 +120,7 @@ function renderQuota() {
   const ql = $('#quotaLine');
   if (ql) ql.textContent = line;
   const ts = $('#tokState');
-  if (ts) ts.textContent = state.token ? 'محطوط ✓' : 'مش محطوط';
+  if (ts) ts.textContent = state.token ? (state.tokenPersist ? 'محطوط على الجهاز' : 'محطوط لهذه الجلسة') : 'مش محطوط';
 }
 
 async function sha256hex(str) {
@@ -217,7 +218,8 @@ async function toEnglish(text) {
 /* ------------------------- gradio space client ----------------------- */
 
 async function spaceCall(space, api, data, onNote, timeoutMs) {
-  const token = state.token;
+  // التوكن بيتحط بس على سيرفرات Hugging Face، ومش بيتبعت لأي دومين تاني
+  const token = /(^|\.)hf\.space$/.test(space) ? state.token : '';
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = 'Bearer ' + token;
 
@@ -1134,9 +1136,14 @@ async function onGo() {
 
 function init() {
   renderChips();
-  renderQuota();
   const tok = lsGet('mc_token');
-  if (tok) { state.token = tok; $('#token').value = tok; }
+  if (tok) {
+    state.token = tok;
+    state.tokenPersist = true;
+    const cb = $('#tokPersist');
+    if (cb) cb.checked = true;
+  }
+  renderQuota();
 
   $('#modeBar').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-mode]');
@@ -1215,16 +1222,24 @@ function init() {
 
   $('#saveToken').addEventListener('click', () => {
     const v = $('#token').value.trim();
+    const persist = !!($('#tokPersist') && $('#tokPersist').checked);
     state.token = v;
-    lsSet('mc_token', v);
+    state.tokenPersist = persist && !!v;
+    lsSet('mc_token', state.tokenPersist ? v : '');
+    $('#token').value = '';
     renderQuota();
-    note('تم حفظ التوكن على الجهاز.');
+    note(v ? (state.tokenPersist ? 'التوكن اتخزن على الجهاز.' : 'التوكن شغال للجلسة دي بس، وبيتشال لما تقفلي الصفحة.') : 'اتمسح.');
   });
   $('#clearToken').addEventListener('click', () => {
     state.token = '';
+    state.tokenPersist = false;
     lsSet('mc_token', '');
-    $('#token').value = '';
+    const el = $('#token');
+    if (el) el.value = '';
+    const cb = $('#tokPersist');
+    if (cb) cb.checked = false;
     renderQuota();
+    note('التوكن اتمسح من الجهاز.');
   });
 
   const ou = $('#ownerUnlock');
@@ -1250,4 +1265,4 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 if (typeof window !== 'undefined') {
   window.__mc = { assemble, buildAssemblyArgs, makeCaptionPng, getFFmpeg };
-                         }
+  }
