@@ -116,6 +116,8 @@ function renderQuota() {
   if (owner) line = 'وضع المالك مفعّل: العدّاد المحلي مش بيمنعك، لكن حد Hugging Face الحقيقي لسه شغال.';
   const ql = $('#quotaLine');
   if (ql) ql.textContent = line;
+  const ts = $('#tokState');
+  if (ts) ts.textContent = state.token ? 'محطوط ✓' : 'مش محطوط';
 }
 
 async function sha256hex(str) {
@@ -641,7 +643,10 @@ function humanError(err) {
   const raw = String((err && err.message) || err || '');
   if (/AbortError/.test(raw)) return 'الطلب خد وقت طويل قوي واتلغى. جرّب مدة أقل أو مشاهد أقل.';
   if (err && err.fast) {
-    return 'سيرفر التوليد رفض الطلب على طول. أشهر سبب: الرصيد المجاني اليومي خلص (دقيقتين لكل زائر، وبيترجع بعد 24 ساعة من أول استخدام)، أو السيرفر مشغول. جرّب تاني بعد شوية، أو حط توكن Hugging Face مجاني فوق عشان يبقى عندك 5 دقايق.';
+    if (isOwner()) {
+      return 'سيرفر التوليد المجاني وصل لحدّه اليومي للجهاز ده. الحد ده بتاع السيرفر نفسه، مش بتاع الموقع ومش بتاعك: وضع المالك شايل حدود الموقع كلها، لكنه مش بيقدر يزود رصيد السيرفر. عشان تكمّلي دلوقتي: حطي توكن Hugging Face (بيرفع الحد)، أو حوّلي لـ«صور بس» بزر واحد.';
+    }
+    return 'سيرفر التوليد رفض الطلب على طول. أشهر سبب: رصيد السيرفر المجاني اليومي خلص (حد لكل جهاز، وبيترجع بعد 24 ساعة من أول استخدام)، أو السيرفر مشغول. جرّب تاني بعد شوية، أو حط توكن Hugging Face مجاني فوق عشان يبقى عندك رصيد أكبر.';
   }
   if (/space-error|space-empty|no-video|no-image/.test(raw)) {
     return 'الموديل رجع من غير نتيجة. غالباً الرصيد خلص أو السيرفر مشغول. جرّب تاني، ولو اتكرر استنى شوية.';
@@ -818,6 +823,21 @@ function showError(msg) {
   const d = document.createElement('div');
   d.className = 'err';
   d.textContent = msg;
+
+  // لو المشكلة رصيد والسيرفر رفض: اعرض زر تحويل فوري لوضع الصور
+  const quotaish = /رصيد|حدّه|حد السيرفر|سيرفر التوليد|quota/i.test(msg);
+  if (quotaish && state.mode !== 'stills') {
+    const sw = document.createElement('button');
+    sw.className = 'btn primary2';
+    sw.style.marginTop = '10px';
+    sw.textContent = 'حوّل لـ«صور بس» وكمّل من غير رصيد فيديو';
+    sw.onclick = () => {
+      setMode('stills');
+      $('#modeBar').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      note('اتحوّلت لـ«صور بس». اكتب وصفك واضغط «اعمل الفيديو».');
+    };
+    d.appendChild(sw);
+  }
   $('#progressCard').appendChild(d);
 }
 function clearError() { const e = $('#progressCard .err'); if (e) e.remove(); }
@@ -1173,4 +1193,4 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 if (typeof window !== 'undefined') {
   window.__mc = { assemble, buildAssemblyArgs, makeCaptionPng, getFFmpeg };
-}
+    }
