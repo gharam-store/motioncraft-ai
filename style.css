@@ -129,3 +129,7 @@ body.ads-on .ad-slot.filled::after{content:""}
 .page .back{display:inline-block;margin-top:26px;font-size:13px;color:var(--blush2);text-decoration:none}
 .page .lead{font-size:14.5px;color:var(--muted)}
 hr.sep{border:0;border-top:1px solid var(--line);margin:26px 0}
+
+/* ---------- token box (always visible) ---------- */
+.tokbox{margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:14px;background:#FFFCF7}
+.tokbox b{color:var(--ink)}
