@@ -1,0 +1,890 @@
+'use strict';
+
+/* ------------------------------------------------------------------ *
+ * MotionCraft AI — كل التوليد حقيقي: LTX-Video (فيديو) + FLUX (صور)
+ * عبر Hugging Face Spaces المجانية، والتجميع بـ ffmpeg.wasm على الجهاز.
+ * ------------------------------------------------------------------ */
+
+const LTX_SPACE  = 'lightricks-ltx-video-distilled.hf.space';
+const FLUX_SPACE = 'black-forest-labs-flux-1-schnell.hf.space';
+const CORE_BASE  = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd';
+const NEGATIVE   = 'worst quality, inconsistent motion, blurry, jittery, distorted, watermark, text, subtitles, deformed, extra limbs';
+
+const SIZES = {
+  '16:9': { fast: [832, 480],  good: [1024, 576] },
+  '9:16': { fast: [480, 832],  good: [576, 1024] },
+  '1:1':  { fast: [640, 640],  good: [768, 768] }
+};
+
+const STYLES = {
+  none:      { label: 'من غير نمط', en: '' },
+  cinematic: { label: 'سينمائي',    en: 'cinematic film look, shallow depth of field, dramatic lighting, 35mm' },
+  realistic: { label: 'واقعي',      en: 'photorealistic, natural daylight, high detail, sharp focus' },
+  cartoon:   { label: 'كرتون',      en: '3d cartoon style, vibrant colors, soft studio lighting' },
+  anime:     { label: 'أنمي',       en: 'anime style, cel shaded, hand painted background' },
+  neon:      { label: 'نيون',       en: 'cyberpunk neon lights, night city, glowing colors' },
+  vintage:   { label: 'قديم',       en: 'vintage 1970s film, grain, warm faded colors' }
+};
+
+const MOTIONS = {
+  calm:   { label: 'هادي',  en: 'very slow gentle motion, calm atmosphere, minimal movement' },
+  medium: { label: 'متوسط', en: 'natural smooth motion' },
+  fast:   { label: 'سريع',  en: 'dynamic energetic motion, fast movement, strong action' }
+};
+
+const CAMERAS = {
+  zoom_in:   { label: 'زوم داخل',   en: 'slow camera push in' },
+  zoom_out:  { label: 'زوم برّه',   en: 'slow camera pull out' },
+  pan_right: { label: 'بان يمين',   en: 'camera pans right slowly' },
+  pan_left:  { label: 'بان شمال',   en: 'camera pans left slowly' },
+  pan_up:    { label: 'بان لفوق',   en: 'camera tilts up slowly' },
+  still:     { label: 'ثابتة',      en: 'locked off camera' }
+};
+
+const XFADE = { fade: 'fade', slide: 'slideleft', none: null };
+const T_FADE = 0.6;
+const SCENE_LEN = 6.5;
+
+const state = {
+  mode: 'single',
+  aspect: '9:16',
+  quality: 'fast',
+  style: 'cinematic',
+  motion: 'medium',
+  duration: 4,
+  target: 60,
+  transition: 'fade',
+  reuse: true,
+  token: '',
+  scenes: [],
+  busy: false,
+  lastBlobUrl: null,
+  lastArgs: null
+};
+
+/* ----------------------------- utilities ----------------------------- */
+
+const $ = (sel, root) => (root || document).querySelector(sel);
+const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+const hasArabic = (t) => /[\u0600-\u06FF]/.test(t || '');
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+function fmtSec(n) { return (Math.round(n * 10) / 10).toFixed(1); }
+
+/* --------------------------- quota estimate -------------------------- */
+
+function quotaKey() { return 'mc_quota_' + new Date().toISOString().slice(0, 10); }
+function quotaUsed() { return Number(lsGet(quotaKey()) || 0); }
+function quotaAdd(s) { lsSet(quotaKey(), String(Math.round(quotaUsed() + s))); renderQuota(); }
+
+function renderQuota() {
+  const used = quotaUsed();
+  const limit = state.token ? 300 : 120;
+  $('#quotaLine').textContent =
+    'استهلكت تقديرياً ' + used + ' ثانية من ' + limit + ' ثانية النهارده (' +
+    Math.max(0, limit - used) + ' فاضلة تقريباً). التقدير ده من عندنا، الرقم الحقيقي على سيرفرات Hugging Face.';
+}
+
+/* ------------------------------- sizes ------------------------------- */
+
+function outSize(longEdgeCap) {
+  const q = state.quality === 'good' ? 'good' : 'fast';
+  let [W, H] = SIZES[state.aspect][q];
+  if (longEdgeCap) {
+    const maxEdge = Math.max(W, H);
+    if (maxEdge > longEdgeCap) {
+      const k = longEdgeCap / maxEdge;
+      W = Math.round(W * k / 16) * 16;
+      H = Math.round(H * k / 16) * 16;
+    }
+  }
+  return [W, H];
+}
+
+/* --------------------------- prompt building ------------------------- */
+
+function buildPrompt(base, scene) {
+  const bits = [];
+  if (STYLES[state.style] && STYLES[state.style].en) bits.push(STYLES[state.style].en);
+  if (base) bits.push(base);
+  if (scene) {
+    if (scene.prompt) bits.push(scene.prompt);
+    if (scene.type === 'ai' && CAMERAS[scene.camera]) bits.push(CAMERAS[scene.camera].en);
+  }
+  if (MOTIONS[state.motion]) bits.push(MOTIONS[state.motion].en);
+  return bits.join(', ');
+}
+
+/* ---------------------------- translation ---------------------------- */
+
+const trCache = {};
+async function toEnglish(text) {
+  if (!hasArabic(text)) return text;
+  const key = text.slice(0, 200);
+  if (trCache[key]) return trCache[key];
+  const url = 'https://text.pollinations.ai/' + encodeURIComponent(
+    'Translate this Arabic text to English for a video generation prompt. Reply with the English translation only, no quotes, no explanation: ' + text
+  );
+  const res = await fetch(url, { method: 'GET' });
+  if (!res.ok) throw new Error('translate ' + res.status);
+  const out = (await res.text()).trim().replace(/^["']|["']$/g, '');
+  if (!out || hasArabic(out)) throw new Error('translate bad');
+  trCache[key] = out;
+  return out;
+}
+
+/* ------------------------- gradio space client ----------------------- */
+
+async function spaceCall(space, api, data, onNote, timeoutMs) {
+  const token = state.token;
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = 'Bearer ' + token;
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs || 480000);
+  const started = Date.now();
+
+  try {
+    const post = await fetch('https://' + space + '/gradio_api/call/' + api, {
+      method: 'POST', headers, body: JSON.stringify({ data }), signal: ctrl.signal
+    });
+    if (!post.ok) throw new Error('POST ' + post.status + ' ' + (await post.text()).slice(0, 200));
+    const { event_id } = await post.json();
+
+    const res = await fetch('https://' + space + '/gradio_api/call/' + api + '/' + event_id, {
+      headers: token ? { Authorization: 'Bearer ' + token } : {}, signal: ctrl.signal
+    });
+    if (!res.ok) throw new Error('SSE ' + res.status);
+
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    let result = null;
+    let errored = false;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        let ev = 'message', dataLine = '';
+        for (const line of chunk.split('\n')) {
+          if (line.startsWith('event:')) ev = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLine += line.slice(5).trim();
+        }
+        if (ev === 'complete') {
+          try { result = JSON.parse(dataLine); } catch (e) { result = null; }
+        } else if (ev === 'error') {
+          errored = true;
+        } else if (dataLine && dataLine !== 'null') {
+          try {
+            const d = JSON.parse(dataLine);
+            if (d && d.msg && onNote) onNote(d.msg);
+          } catch (e) {}
+        }
+      }
+    }
+
+    if (result) return result;
+    const fast = Date.now() - started < 2500;
+    const err = new Error(errored ? 'space-error' : 'space-empty');
+    err.fast = fast;
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* ------------------------------ LTX call ----------------------------- */
+
+async function generateClip(promptEn, dur, seed, onNote) {
+  const [W, H] = outSize(1280);
+  const d = clamp(dur, 0.5, 8.5);
+  const data = [
+    promptEn, NEGATIVE, null, null, H, W, 'text-to-video',
+    Number(d.toFixed(2)), 9, seed, false, 1.0, true
+  ];
+  const out = await spaceCall(LTX_SPACE, 'text_to_video', data, onNote, 600000);
+  const file = out && out[0] && out[0].video;
+  if (!file || !file.url) throw new Error('no-video');
+  const blob = await fetchBlob(file.url);
+  return blob;
+}
+
+/* ----------------------------- FLUX call ----------------------------- */
+
+async function generateStill(promptEn, seed) {
+  const [W, H] = outSize(1280);
+  const data = [promptEn, seed, false, W, H, 4];
+  const out = await spaceCall(FLUX_SPACE, 'infer', data, null, 300000);
+  const file = out && out[0];
+  if (!file || !file.url) throw new Error('no-image');
+  return fetchBlob(file.url);
+}
+
+async function fetchBlob(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('file ' + r.status);
+  return r.blob();
+}
+
+/* ------------------------------ ffmpeg ------------------------------- */
+
+let ffmpegInstance = null;
+let ffmpegProgress = null;
+
+async function getFFmpeg(onProgress) {
+  ffmpegProgress = onProgress || null;
+  if (ffmpegInstance) return ffmpegInstance;
+  const { FFmpeg } = FFmpegWASM;
+  const { toBlobURL } = FFmpegUtil;
+  const ff = new FFmpeg();
+  ff.on('progress', (e) => { if (ffmpegProgress) ffmpegProgress(e.progress || 0); });
+  await ff.load({
+    coreURL: await toBlobURL(CORE_BASE + '/ffmpeg-core.js', 'text/javascript'),
+    wasmURL: await toBlobURL(CORE_BASE + '/ffmpeg-core.wasm', 'application/wasm')
+  });
+  ffmpegInstance = ff;
+  return ff;
+}
+
+function cameraExpr(cam, dur, fps) {
+  const frames = Math.max(2, Math.round(dur * fps));
+  const amt = state.motion === 'calm' ? 0.12 : state.motion === 'fast' ? 0.30 : 0.20;
+  const cx = 'iw/2-(iw/zoom/2)';
+  const cy = 'ih/2-(ih/zoom/2)';
+  switch (cam) {
+    case 'zoom_in':   return { z: 'min(1+' + amt + '*on/' + frames + ',' + (1 + amt) + ')', x: cx, y: cy };
+    case 'zoom_out':  return { z: 'max(' + (1 + amt) + '-' + amt + '*on/' + frames + ',1)', x: cx, y: cy };
+    case 'pan_right': return { z: '1.18', x: '(iw-iw/zoom)*(on/' + frames + ')', y: cy };
+    case 'pan_left':  return { z: '1.18', x: '(iw-iw/zoom)*(1-on/' + frames + ')', y: cy };
+    case 'pan_up':    return { z: '1.18', x: cx, y: '(ih-ih/zoom)*(1-on/' + frames + ')' };
+    default:          return { z: '1', x: '0', y: '0' };
+  }
+}
+
+/* Pure: builds the ffmpeg argument list. Tested against native ffmpeg. */
+function buildAssemblyArgs(scenes, opts) {
+  const W = opts.W, H = opts.H, fps = opts.fps || 24;
+  const T = opts.transition === 'none' ? 0 : T_FADE;
+  const args = ['-y'];
+  let idx = 0;
+  const mediaIdx = [];
+  scenes.forEach((s, i) => {
+    if (s.type === 'image') {
+      args.push('-loop', '1', '-framerate', String(fps), '-t', s.dur.toFixed(3), '-i', 's' + i + '.jpg');
+    } else {
+      args.push('-i', 'c' + i + '.mp4');
+    }
+    mediaIdx.push(idx++);
+  });
+  const capIdx = {};
+  scenes.forEach((s, i) => {
+    if (s.hasCaption) { args.push('-i', 'k' + i + '.png'); capIdx[i] = idx++; }
+  });
+
+  const parts = [];
+  scenes.forEach((s, i) => {
+    let chain;
+    if (s.type === 'image') {
+      const z = cameraExpr(s.camera, s.dur, fps);
+      chain = '[' + mediaIdx[i] + ':v]scale=' + (W * 2) + ':' + (H * 2) +
+        ':force_original_aspect_ratio=increase,crop=' + (W * 2) + ':' + (H * 2) +
+        ',zoompan=z=\'' + z.z + '\':x=\'' + z.x + '\':y=\'' + z.y + '\':d=1:s=' + W + 'x' + H +
+        ':fps=' + fps + ',trim=duration=' + s.dur.toFixed(3) + ',setpts=PTS-STARTPTS';
+    } else {
+      chain = '[' + mediaIdx[i] + ':v]scale=' + W + ':' + H +
+        ':force_original_aspect_ratio=increase,crop=' + W + ':' + H +
+        ',fps=' + fps + ',trim=duration=' + s.dur.toFixed(3) + ',setpts=PTS-STARTPTS';
+    }
+    if (capIdx[i] !== undefined) {
+      parts.push(chain + '[p' + i + ']');
+      parts.push('[p' + i + '][' + capIdx[i] + ':v]overlay=0:0[v' + i + ']');
+    } else {
+      parts.push(chain + '[v' + i + ']');
+    }
+  });
+
+  let last = 'v0';
+  if (scenes.length > 1) {
+    if (T > 0) {
+      let off = 0;
+      for (let i = 1; i < scenes.length; i++) {
+        off += scenes[i - 1].dur - T;
+        parts.push('[' + last + '][v' + i + ']xfade=transition=' + opts.xfade +
+          ':duration=' + T + ':offset=' + off.toFixed(3) + '[x' + i + ']');
+        last = 'x' + i;
+      }
+    } else {
+      const ins = scenes.map((_, i) => '[v' + i + ']').join('');
+      parts.push(ins + 'concat=n=' + scenes.length + ':v=1:a=0[cx]');
+      last = 'cx';
+    }
+  }
+  parts.push('[' + last + ']format=yuv420p[vout]');
+
+  args.push('-filter_complex', parts.join(';'),
+    '-map', '[vout]', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26',
+    '-movflags', '+faststart', 'out.mp4');
+  return args;
+}
+
+async function assemble(scenes, opts, onProgress) {
+  const ff = await getFFmpeg(onProgress);
+  const { fetchFile } = FFmpegUtil;
+  const args = buildAssemblyArgs(scenes, opts);
+
+  for (let i = 0; i < scenes.length; i++) {
+    const s = scenes[i];
+    if (s.type === 'image') {
+      await ff.writeFile('s' + i + '.jpg', await fetchFile(s.stillBlob));
+    } else {
+      await ff.writeFile('c' + i + '.mp4', await fetchFile(s.clipBlob));
+    }
+    if (s.hasCaption && s.captionBlob) {
+      await ff.writeFile('k' + i + '.png', await fetchFile(s.captionBlob));
+    }
+  }
+
+  const code = await ff.exec(args);
+  if (code !== 0) throw new Error('ffmpeg exit ' + code);
+
+  const data = await ff.readFile('out.mp4');
+  const blob = new Blob([data.buffer], { type: 'video/mp4' });
+
+  for (let i = 0; i < scenes.length; i++) {
+    try { await ff.deleteFile('s' + i + '.jpg'); } catch (e) {}
+    try { await ff.deleteFile('c' + i + '.mp4'); } catch (e) {}
+    try { await ff.deleteFile('k' + i + '.png'); } catch (e) {}
+  }
+  try { await ff.deleteFile('out.mp4'); } catch (e) {}
+  return blob;
+}
+
+/* ----------------------------- captions ------------------------------ */
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+async function makeCaptionPng(text, W, H) {
+  if (!text) return null;
+  try { await document.fonts.load('700 40px Cairo'); } catch (e) {}
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, W, H);
+  ctx.direction = 'rtl';
+  const size = Math.max(18, Math.round(Math.min(W, H) * 0.058));
+  ctx.font = '700 ' + size + 'px Cairo, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const maxW = W * 0.84;
+  const words = String(text).split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const t = line ? line + ' ' + w : w;
+    if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = w; }
+    else line = t;
+  }
+  if (line) lines.push(line);
+  if (!lines.length) return null;
+
+  const lh = size * 1.45;
+  const blockH = lines.length * lh;
+  const pad = size * 0.55;
+  const y0 = H - blockH - Math.round(H * 0.07) - pad * 0.4;
+  const maxLineW = Math.max.apply(null, lines.map(l => ctx.measureText(l).width));
+  const bw = Math.min(W * 0.92, maxLineW + pad * 2);
+
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  roundRect(ctx, (W - bw) / 2, y0 - pad * 0.5, bw, blockH + pad, 14);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  lines.forEach((l, i) => ctx.fillText(l, W / 2, y0 + lh * i + lh / 2));
+
+  return await new Promise(res => c.toBlob(b => res(b), 'image/png'));
+}
+
+/* ------------------------------- errors ------------------------------ */
+
+function humanError(err) {
+  const raw = String((err && err.message) || err || '');
+  if (/AbortError/.test(raw)) return 'الطلب خد وقت طويل قوي واتلغى. جرّب مدة أقل أو مشاهد أقل.';
+  if (err && err.fast) {
+    return 'سيرفر التوليد رفض الطلب على طول. أشهر سبب: الرصيد المجاني اليومي خلص (دقيقتين لكل زائر، وبيترجع بعد 24 ساعة من أول استخدام)، أو السيرفر مشغول. جرّب تاني بعد شوية، أو حط توكن Hugging Face مجاني فوق عشان يبقى عندك 5 دقايق.';
+  }
+  if (/space-error|space-empty|no-video|no-image/.test(raw)) {
+    return 'الموديل رجع من غير نتيجة. غالباً الرصيد خلص أو السيرفر مشغول. جرّب تاني، ولو اتكرر استنى شوية.';
+  }
+  if (/translate/.test(raw)) return 'مقدرتش أترجم الوصف للإنجليزي (خدمة الترجمة المجانية محدودة). هستخدم وصفك زي ما هو.';
+  if (/Failed to fetch|NetworkError|Load failed/.test(raw)) return 'مش قادر أوصل للسيرفر. اتأكد من النت وجرّب تاني.';
+  if (/ffmpeg exit/.test(raw)) return 'التجميع فشل على الجهاز: ' + raw + '. جرّب مشاهد أقل أو مدة أقل.';
+  return 'حصل خطأ: ' + raw.slice(0, 200);
+}
+
+/* ------------------------------- UI ---------------------------------- */
+
+function renderChips() {
+  $('#styleChips').innerHTML = Object.keys(STYLES).map(k =>
+    '<button class="chip' + (state.style === k ? ' on' : '') + '" data-style="' + k + '">' + STYLES[k].label + '</button>'
+  ).join('');
+  $('#motionChips').innerHTML = Object.keys(MOTIONS).map(k =>
+    '<button class="chip' + (state.motion === k ? ' on' : '') + '" data-motion="' + k + '">' + MOTIONS[k].label + '</button>'
+  ).join('');
+
+  const durChips = state.mode === 'single' ? [2, 3, 4, 6, 8] : [30, 60, 120];
+  $('#durLabel').textContent = state.mode === 'single' ? 'المدة (ثانية)' : 'مدة الفيديو النهائية';
+  $('#durChips').innerHTML = durChips.map(d =>
+    '<button class="chip' + ((state.mode === 'single' ? state.duration : state.target) === d ? ' on' : '') +
+    '" data-dur="' + d + '">' + d + (state.mode === 'single' ? 'ث' : 'ث') + '</button>'
+  ).join('');
+
+  $$('#aspectChips .chip').forEach(b => b.classList.toggle('on', b.dataset.aspect === state.aspect));
+  $$('#qualityChips .chip').forEach(b => b.classList.toggle('on', b.dataset.q === state.quality));
+}
+
+function sceneDuration() {
+  const n = Math.max(1, state.scenes.length);
+  const T = state.transition === 'none' ? 0 : T_FADE;
+  const raw = (state.target + (n - 1) * T) / n;
+  return clamp(raw, 1.5, 8.4);
+}
+
+function totalDuration() {
+  const T = state.transition === 'none' ? 0 : T_FADE;
+  const sum = state.scenes.reduce((a, s) => a + s.dur, 0);
+  return Math.max(0, sum - T * Math.max(0, state.scenes.length - 1));
+}
+
+function rebuildScenes() {
+  const n = clamp(Math.round(state.target / SCENE_LEN), 2, 24);
+  const dur = sceneDuration();
+  const cams = Object.keys(CAMERAS).filter(k => k !== 'still');
+  state.scenes = Array.from({ length: n }, (_, i) => ({
+    prompt: '',
+    type: 'image',
+    camera: cams[i % cams.length],
+    caption: '',
+    dur: dur
+  }));
+  applyDurations();
+}
+
+function applyDurations() {
+  const n = Math.max(1, state.scenes.length);
+  const T = state.transition === 'none' ? 0 : T_FADE;
+  const dur = clamp((state.target + (n - 1) * T) / n, 1.5, 8.4);
+  state.scenes.forEach(s => { s.dur = dur; });
+}
+
+function renderScenes() {
+  const box = $('#sceneList');
+  box.innerHTML = '';
+  state.scenes.forEach((s, i) => {
+    const d = document.createElement('div');
+    d.className = 'scene';
+    d.dataset.i = String(i);
+    d.innerHTML =
+      '<div class="scene-head"><span class="num">مشهد ' + (i + 1) + '</span>' +
+      '<span>' + fmtSec(s.dur) + ' ث</span>' +
+      (state.scenes.length > 2 ? '<button class="del" data-del="' + i + '">حذف</button>' : '') +
+      '</div>' +
+      '<textarea data-f="prompt" placeholder="وصف المشهد (لو فاضي هياخد الوصف الأساسي)"></textarea>' +
+      '<div class="mini">' +
+      '<select data-f="type">' +
+      '<option value="image">صورة متحركة (رخيص)</option>' +
+      '<option value="ai">فيديو AI (رصيد أكتر)</option>' +
+      '</select>' +
+      '<select data-f="camera">' +
+      Object.keys(CAMERAS).map(k => '<option value="' + k + '">' + CAMERAS[k].label + '</option>').join('') +
+      '</select>' +
+      '</div>' +
+      '<div class="mini"><input data-f="caption" placeholder="كلام على الشاشة (اختياري)"></div>';
+
+    d.querySelector('[data-f="prompt"]').value = s.prompt;
+    d.querySelector('[data-f="type"]').value = s.type;
+    d.querySelector('[data-f="camera"]').value = s.camera;
+    d.querySelector('[data-f="caption"]').value = s.caption;
+    box.appendChild(d);
+  });
+
+  const tl = $('#timeline');
+  tl.innerHTML = state.scenes.map((s, i) =>
+    '<div class="tl' + (s.type === 'ai' ? ' ai' : '') + '" style="flex:' + s.dur + '">' + (i + 1) + '</div>'
+  ).join('');
+
+  $('#sceneInfo').textContent =
+    state.scenes.length + ' مشهد × ' + fmtSec(sceneDuration()) + ' ث = فيديو ' + fmtSec(totalDuration()) +
+    ' ث تقريباً، مع ' + (state.transition === 'none' ? 'من غير انتقالات' : 'انتقال ' + (state.transition === 'fade' ? 'تلاشي' : 'انزلاق') + ' ' + T_FADE + ' ث');
+  renderEstimate();
+}
+
+function countCalls() {
+  const scenes = state.mode === 'single' ? [] : state.scenes;
+  const ai = scenes.filter(s => s.type === 'ai');
+  const img = scenes.filter(s => s.type === 'image');
+  let stills = img.length;
+  if (state.reuse && img.length > 6) stills = Math.ceil(img.length / 2);
+  let sec = stills * 3;
+  ai.forEach(s => { sec += 4 + Math.min(s.dur, 8.5) * 2.6; });
+  if (state.mode === 'single') sec = 4 + state.duration * 2.6;
+  return { stills: stills, ai: ai.length, sec: Math.round(sec) };
+}
+
+function renderEstimate() {
+  const c = countCalls();
+  let txt;
+  if (state.mode === 'single') {
+    txt = 'تقدير: ~' + c.sec + ' ثانية من رصيدك المجاني (120 ثانية في اليوم لكل زائر).';
+  } else {
+    txt = 'تقدير: ~' + c.sec + ' ثانية من رصيدك (' + c.stills + ' صورة + ' + c.ai +
+      ' فيديو AI). الرصيد المجاني 120 ثانية في اليوم لكل زائر.';
+    if (c.ai > 0) txt += ' المشاهد اللي نوعها «فيديو AI» هي اللي بتاكل الرصيد، «صورة متحركة» رخيصة.';
+  }
+  $('#estimate').textContent = txt;
+}
+
+function setMode(m) {
+  state.mode = m;
+  $$('#modeBar button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  $('#scenesCard').hidden = m !== 'scenes';
+  if (m === 'scenes') {
+    if (!state.scenes.length) rebuildScenes();
+    renderScenes();
+  }
+  renderChips();
+  renderEstimate();
+}
+
+/* ---------------------------- progress ------------------------------- */
+
+function steps(list) {
+  $('#progressCard').hidden = false;
+  $('#steps').innerHTML = list.map((s, i) =>
+    '<li data-i="' + i + '"><span class="ic">•</span><span>' + s + '</span></li>'
+  ).join('');
+}
+function stepState(i, st) {
+  const li = $('#steps li[data-i="' + i + '"]');
+  if (!li) return;
+  li.className = st;
+  li.querySelector('.ic').textContent = st === 'done' ? '✓' : st === 'active' ? '' : '•';
+  if (st === 'active') {
+    const sp = document.createElement('span');
+    sp.className = 'spin';
+    li.querySelector('.ic').appendChild(sp);
+  }
+}
+function setBar(p) { $('#bar').style.width = Math.round(clamp(p, 0, 1) * 100) + '%'; }
+function note(t) { $('#progNote').textContent = t || ''; }
+function showError(msg) {
+  const old = $('#progressCard .err');
+  if (old) old.remove();
+  const d = document.createElement('div');
+  d.className = 'err';
+  d.textContent = msg;
+  $('#progressCard').appendChild(d);
+}
+function clearError() { const e = $('#progressCard .err'); if (e) e.remove(); }
+
+/* ---------------------------- generation ----------------------------- */
+
+function seed() { return Math.floor(Math.random() * 2147483646) + 1; }
+
+async function translateSafe(text) {
+  try { return await toEnglish(text); }
+  catch (e) { note('مقدرتش أترجم — هبعت الوصف زي ما هو.'); return text; }
+}
+
+async function runSingle() {
+  const base = $('#prompt').value.trim();
+  if (!base) { alertBox('اكتب وصف الأول.'); return; }
+
+  steps(['ترجمة الوصف للإنجليزي', 'إرسال الطلب لموديل LTX-Video', 'الموديل بيولّد الفيديو', 'تجهيز الملف']);
+  stepState(0, 'active');
+  setBar(0.03);
+
+  const promptAr = buildPrompt(base, null);
+  const promptEn = await translateSafe(promptAr);
+  $('#trHint').hidden = false;
+  $('#trHint').textContent = 'الوصف اللي اتبعت للموديل: ' + promptEn;
+  stepState(0, 'done');
+
+  stepState(1, 'active');
+  note('بنبعت الطلب…');
+  const t0 = Date.now();
+  let blob;
+  try {
+    blob = await generateClip(promptEn, state.duration, seed(), (m) => note('السيرفر: ' + m));
+  } catch (e) {
+    stepState(1, 'done'); stepState(2, 'active');
+    throw e;
+  }
+  stepState(1, 'done');
+  stepState(2, 'done');
+  setBar(0.85);
+
+  stepState(3, 'active');
+  const url = URL.createObjectURL(blob);
+  showResult(url, blob, 'مشهد واحد · ' + state.duration + 'ث · ' + state.aspect, Date.now() - t0);
+  stepState(3, 'done');
+  setBar(1);
+  note('خلص. الملف ' + (blob.size / 1024 / 1024).toFixed(2) + ' ميجا.');
+  quotaAdd(countCalls().sec);
+}
+
+async function runScenes() {
+  const base = $('#prompt').value.trim();
+  if (!base && !state.scenes.some(s => s.prompt.trim())) { alertBox('اكتب وصف أساسي أو وصف لكل مشهد.'); return; }
+
+  const [W, H] = outSize(totalDuration() > 45 ? 832 : 1280);
+  const n = state.scenes.length;
+  const list = ['ترجمة الأوصاف', 'توليد الصور/الفيديوهات (' + n + ' مشهد)', 'كتابة الكلام على الفيديو', 'تجميع الفيديو MP4 على جهازك'];
+  steps(list);
+  stepState(0, 'active');
+  setBar(0.02);
+
+  const work = [];
+  let lastStill = null;
+  const needTranslate = hasArabic(base) || state.scenes.some(s => hasArabic(s.prompt));
+
+  for (let i = 0; i < n; i++) {
+    const s = state.scenes[i];
+    const arPrompt = buildPrompt(base, s);
+    let en;
+    try { en = await toEnglish(arPrompt); } catch (e) { en = arPrompt; }
+    work.push({ scene: s, promptEn: en, still: null, clip: null });
+  }
+  stepState(0, 'done');
+  stepState(1, 'active');
+
+  const totalCalls = countCalls();
+  let doneCalls = 0;
+  const bump = () => { doneCalls++; setBar(0.05 + 0.6 * (doneCalls / Math.max(1, totalCalls.stills + totalCalls.ai))); };
+
+  try {
+    for (let i = 0; i < n; i++) {
+      const w = work[i];
+      const s = w.scene;
+      if (s.type === 'ai') {
+        note('مشهد ' + (i + 1) + ' من ' + n + ': بنولّد فيديو AI…');
+        w.clip = await generateClip(w.promptEn, s.dur, seed(), (m) => note('مشهد ' + (i + 1) + ': ' + m));
+        bump();
+      } else {
+        if (state.reuse && i > 0 && lastStill && state.scenes[i - 1].type === 'image' && i % 2 === 0) {
+          w.still = lastStill;
+        } else {
+          note('مشهد ' + (i + 1) + ' من ' + n + ': بنولّد الصورة…');
+          w.still = await generateStill(w.promptEn, seed());
+          lastStill = w.still;
+          bump();
+        }
+      }
+    }
+  } catch (e) {
+    renderEstimate();
+    throw e;
+  }
+  stepState(1, 'done');
+
+  stepState(2, 'active');
+  note('بنكتب الكلام على الصور…');
+  for (let i = 0; i < n; i++) {
+    const s = state.scenes[i];
+    if (s.caption && s.caption.trim()) {
+      work[i].captionBlob = await makeCaptionPng(s.caption.trim(), W, H);
+    }
+  }
+  stepState(2, 'done');
+
+  stepState(3, 'active');
+  note('بنجهّز ffmpeg… أول مرة بينزّل حوالي 32 ميجا مرة واحدة.');
+  const scenesForFF = work.map((w, i) => ({
+    type: w.scene.type === 'ai' ? 'ai' : 'image',
+    dur: w.scene.dur,
+    camera: w.scene.camera,
+    stillBlob: w.still,
+    clipBlob: w.clip,
+    hasCaption: !!w.captionBlob,
+    captionBlob: w.captionBlob
+  }));
+
+  const blob = await assemble(scenesForFF, {
+    W: W, H: H, fps: 24,
+    transition: state.transition,
+    xfade: XFADE[state.transition] || 'fade'
+  }, (p) => { setBar(0.7 + 0.28 * p); note('بنركّب الفيديو… ' + Math.round(p * 100) + '%'); });
+
+  stepState(3, 'done');
+  setBar(1);
+  const url = URL.createObjectURL(blob);
+  showResult(url, blob, n + ' مشهد · ' + fmtSec(totalDuration()) + 'ث · ' + state.aspect, null);
+  note('خلص. الملف ' + (blob.size / 1024 / 1024).toFixed(2) + ' ميجا.');
+  quotaAdd(countCalls().sec);
+}
+
+function showResult(url, blob, meta, ms) {
+  if (state.lastBlobUrl) URL.revokeObjectURL(state.lastBlobUrl);
+  state.lastBlobUrl = url;
+  state.lastBlob = blob;
+  $('#resultCard').hidden = false;
+  const v = $('#resultVideo');
+  v.src = url;
+  v.play().catch(() => {});
+  $('#resultMeta').textContent = meta + (ms ? ' · اتولّد في ' + (ms / 1000).toFixed(0) + ' ثانية' : '');
+  $('#downloadBtn').href = url;
+  $('#resultCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function alertBox(msg) {
+  $('#progressCard').hidden = false;
+  showError(msg);
+}
+
+/* ------------------------------- events ------------------------------ */
+
+async function onGo() {
+  if (state.busy) return;
+  state.busy = true;
+  $('#goBtn').disabled = true;
+  $('#resultCard').hidden = true;
+  clearError();
+  $('#progressCard').hidden = false;
+  $('#steps').innerHTML = '';
+  setBar(0);
+  note('');
+
+  try {
+    if (state.mode === 'single') await runSingle();
+    else await runScenes();
+  } catch (e) {
+    console.error(e);
+    showError(humanError(e));
+  } finally {
+    state.busy = false;
+    $('#goBtn').disabled = false;
+  }
+}
+
+function init() {
+  renderChips();
+  renderQuota();
+  const tok = lsGet('mc_token');
+  if (tok) { state.token = tok; $('#token').value = tok; }
+
+  $('#modeBar').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-mode]');
+    if (b) setMode(b.dataset.mode);
+  });
+
+  $('#aspectChips').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-aspect]');
+    if (!b) return;
+    state.aspect = b.dataset.aspect;
+    renderChips(); renderEstimate();
+  });
+
+  $('#qualityChips').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-q]');
+    if (!b) return;
+    state.quality = b.dataset.q;
+    renderChips(); renderEstimate();
+  });
+
+  $('#durChips').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-dur]');
+    if (!b) return;
+    const d = Number(b.dataset.dur);
+    if (state.mode === 'single') state.duration = d;
+    else { state.target = d; rebuildScenes(); renderScenes(); }
+    renderChips(); renderEstimate();
+  });
+
+  $('#styleChips').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-style]');
+    if (!b) return;
+    state.style = b.dataset.style;
+    renderChips();
+  });
+
+  $('#motionChips').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-motion]');
+    if (!b) return;
+    state.motion = b.dataset.motion;
+    renderChips();
+  });
+
+  $('#sceneList').addEventListener('input', (e) => {
+    const card = e.target.closest('.scene');
+    if (!card) return;
+    const i = Number(card.dataset.i);
+    const f = e.target.dataset.f;
+    if (!f || !state.scenes[i]) return;
+    state.scenes[i][f] = e.target.value;
+    if (f === 'type') { renderScenes(); }
+    renderEstimate();
+  });
+  $('#sceneList').addEventListener('change', (e) => {
+    const card = e.target.closest('.scene');
+    if (!card) return;
+    const i = Number(card.dataset.i);
+    const f = e.target.dataset.f;
+    if (f && state.scenes[i]) { state.scenes[i][f] = e.target.value; renderScenes(); }
+  });
+  $('#sceneList').addEventListener('click', (e) => {
+    const del = e.target.closest('[data-del]');
+    if (del) {
+      state.scenes.splice(Number(del.dataset.del), 1);
+      applyDurations(); renderScenes();
+    }
+  });
+  $('#addScene').addEventListener('click', () => {
+    if (state.scenes.length >= 30) return;
+    state.scenes.push({ prompt: '', type: 'image', camera: 'zoom_in', caption: '', dur: sceneDuration() });
+    applyDurations(); renderScenes();
+  });
+
+  $('#goBtn').addEventListener('click', onGo);
+  $('#againBtn').addEventListener('click', onGo);
+
+  $('#saveToken').addEventListener('click', () => {
+    const v = $('#token').value.trim();
+    state.token = v;
+    lsSet('mc_token', v);
+    renderQuota();
+    note('تم حفظ التوكن على الجهاز.');
+  });
+  $('#clearToken').addEventListener('click', () => {
+    state.token = '';
+    lsSet('mc_token', '');
+    $('#token').value = '';
+    renderQuota();
+  });
+
+  setMode('single');
+}
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { buildAssemblyArgs, cameraExpr, SIZES };
+            }
