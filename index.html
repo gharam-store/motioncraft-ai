@@ -114,16 +114,20 @@
   <div class="ad-slot" id="ad-mid" data-slot="mid"></div>
 
   <section class="card">
-    <label class="lbl">رصيدك المجاني النهارده</label>
+    <label class="lbl">رصيدك المجاني النهارده · رصيدين منفصلين</label>
     <div class="qmeter">
-      <div class="qbar"><span id="qFill"></span></div>
-      <div class="qrow"><span id="qUsed">0 ثانية</span><span id="qLeft">·</span></div>
+      <div class="qrow"><span>فيديو AI متولّد</span><span id="qVideoLeft">·</span></div>
+      <div class="qbar"><span id="qVideoFill"></span></div>
     </div>
-    <div class="note" id="quotaLine"></div>
+    <div class="qmeter" style="margin-top:12px">
+      <div class="qrow"><span>صور + حركة كاميرا</span><span id="qStillsLeft">·</span></div>
+      <div class="qbar"><span id="qStillsFill"></span></div>
+    </div>
+    <div class="note" id="quotaLine" style="margin-top:10px"></div>
     <div class="note" style="margin-top:10px">
-      الأرقام دي تقدير محلي على جهازك، مش قراءة من السيرفر. السيرفرات اللي بتولّد (Hugging Face) بتدي كل زائر
-      <b>حوالي دقيقتين GPU في اليوم</b>، ولو دخلت بحساب Hugging Face مجاني (من غير كارت) بتبقى <b>5 دقايق</b>.
-      الصور بتاكل رصيد قليل جداً، والفيديو المتولّد بالكامل هو اللي بياكله بسرعة.
+      كل وضع له محاولته اليومية لوحده: لو رصيد الفيديو خلص، وضع «صور بس» بيفضل شغال، والعكس.
+      الأرقام دي تقدير محلي على جهازك. الحد الحقيقي من سيرفرات Hugging Face لكل IP: حوالي دقيقتين GPU في اليوم،
+      و5 دقايق لو حطيت توكن Hugging Face مجاني (من غير كارت).
     </div>
     <details class="tok">
       <summary>عندك حساب Hugging Face؟ حط التوكن هنا (اختياري)</summary>
@@ -133,6 +137,19 @@
         <button class="btn small" id="clearToken">امسح</button>
       </div>
       <div class="note" style="margin-top:8px">اعمل توكن من <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">huggingface.co/settings/tokens</a> واختار صلاحية Read. التوكن بيتخزن على جهازك بس.</div>
+    </details>
+    <details class="tok">
+      <summary>وضع المالك</summary>
+      <div class="note" style="margin-top:8px">
+        كود المالك بيلغي العدّاد المحلي بس، ومش بيدّي رصيد زيادة من السيرفر: حد Hugging Face الحقيقي بيفضل شغال حتى لك.
+        عشان تاخدي أطول وقت ممكن، حطي توكن حسابك فوق (5 دقايق في اليوم بدل دقيقتين).
+      </div>
+      <input id="ownerKey" type="password" placeholder="كود المالك" autocomplete="off">
+      <div class="row" style="margin-top:8px">
+        <button class="btn small" id="ownerUnlock">فعّل</button>
+        <button class="btn small" id="ownerOff">إلغاء</button>
+      </div>
+      <div class="note" id="ownerMsg" style="margin-top:8px"></div>
     </details>
   </section>
 
@@ -190,6 +207,6 @@
 </div>
 
 <script src="site-config.js"></script>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
