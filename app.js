@@ -10,7 +10,7 @@ const LTX_SPACE  = 'lightricks-ltx-video-distilled.hf.space';
 const FLUX_SPACE = 'black-forest-labs-flux-1-schnell.hf.space';
 const CORE_BASE  = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd';
 const FFMPEG_BASE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/umd';
-const NEGATIVE   = 'worst quality, inconsistent motion, blurry, jittery, distorted, watermark, text, subtitles, deformed, extra limbs';
+const NEGATIVE   = 'blurry, low quality, distorted, deformed, extra limbs, extra fingers, warped face, duplicate subject, text, subtitles, watermark, logo, flicker, jittery motion, oversaturated, harsh contrast, cluttered background';
 
 const SIZES = {
   '16:9': { fast: [832, 480],  good: [1024, 576] },
@@ -19,40 +19,42 @@ const SIZES = {
 };
 
 const STYLES = {
-  none:      { label: 'من غير نمط', en: '' },
-  cinematic: { label: 'سينمائي',    en: 'cinematic film look, shallow depth of field, dramatic lighting, 35mm' },
-  realistic: { label: 'واقعي',      en: 'photorealistic, natural daylight, high detail, sharp focus' },
-  cartoon:   { label: 'كرتون',      en: '3d cartoon style, vibrant colors, soft studio lighting' },
-  anime:     { label: 'أنمي',       en: 'anime style, cel shaded, hand painted background' },
-  neon:      { label: 'نيون',       en: 'cyberpunk neon lights, night city, glowing colors' },
-  vintage:   { label: 'قديم',       en: 'vintage 1970s film, grain, warm faded colors' }
+  cozy:      { label: 'دافي وهادي', en: 'cozy warm interior, soft window light, cream and beige palette, shallow depth of field, 35mm film, calm quiet atmosphere' },
+  daily:     { label: 'حياة يومية', en: 'slice of life photo, natural daylight, candid moment, soft muted colors, 50mm lens, realistic detail' },
+  cinematic: { label: 'سينمائي',    en: 'cinematic film still, soft rim light, anamorphic look, shallow depth of field, 35mm, filmic color grade' },
+  clean:     { label: 'نضيف وبسيط', en: 'clean minimal composition, soft studio light, pastel palette, smooth surfaces, high detail' },
+  realistic: { label: 'واقعي',      en: 'photorealistic, natural daylight, sharp focus, true to life colors, fine detail' },
+  cartoon:   { label: 'كرتون',      en: '3d cartoon style, soft rounded shapes, warm studio lighting, vibrant but soft colors' },
+  anime:     { label: 'أنمي',       en: 'anime illustration, cel shading, hand painted background, soft light' },
+  neon:      { label: 'نيون',       en: 'cyberpunk neon lighting, night scene, glowing reflections, moody dark background' },
+  vintage:   { label: 'قديم',       en: 'vintage 1970s film look, warm faded colors, light grain, soft contrast' },
+  none:      { label: 'من غير نمط', en: '' }
 };
-
 const MOTIONS = {
-  calm:   { label: 'هادي',  en: 'very slow gentle motion, calm atmosphere, minimal movement' },
-  medium: { label: 'متوسط', en: 'natural smooth motion' },
-  fast:   { label: 'سريع',  en: 'dynamic energetic motion, fast movement, strong action' }
+  calm:   { label: 'هادي',  en: 'slow gentle motion, steady camera, calm atmosphere' },
+  medium: { label: 'متوسط', en: 'smooth natural motion' },
+  fast:   { label: 'سريع',  en: 'dynamic motion, energetic movement' }
 };
-
 const CAMERAS = {
   zoom_in:   { label: 'زوم داخل',   en: 'slow camera push in' },
   zoom_out:  { label: 'زوم برّه',   en: 'slow camera pull out' },
   pan_right: { label: 'بان يمين',   en: 'camera pans right slowly' },
   pan_left:  { label: 'بان شمال',   en: 'camera pans left slowly' },
   pan_up:    { label: 'بان لفوق',   en: 'camera tilts up slowly' },
+  pan_down:  { label: 'بان لتحت',   en: 'camera tilts down slowly' },
   still:     { label: 'ثابتة',      en: 'locked off camera' }
 };
 
 const XFADE = { fade: 'fade', slide: 'slideleft', none: null };
-const T_FADE = 0.6;
+const T_FADE = 0.8;
 const SCENE_LEN = 6.5;
 
 const state = {
   mode: 'single',
   aspect: '9:16',
   quality: 'fast',
-  style: 'cinematic',
-  motion: 'medium',
+  style: 'cozy',
+  motion: 'calm',
   duration: 4,
   target: 60,
   transition: 'fade',
@@ -161,16 +163,37 @@ function outSize(longEdgeCap) {
 
 /* --------------------------- prompt building ------------------------- */
 
-function buildPrompt(base, scene) {
+function cleanText(t) {
+  return String(t || '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s,.;:!-]+|[\s,.;:!-]+$/g, '')
+    .slice(0, 320);
+}
+
+/* نفس بلوك النمط في كل مشهد = شكل موحّد للفيديو كله */
+function styleBlock() {
+  const st = STYLES[state.style] && STYLES[state.style].en ? STYLES[state.style].en : '';
+  const mo = MOTIONS[state.motion] ? MOTIONS[state.motion].en : '';
+  return [st, mo].filter(Boolean).join(', ');
+}
+
+/* الوصف بيتعاد صياغته بشكل سينمائي قصير وملموس:
+   موضوع واحد واضح + كادر + إضاءة + حركة كاميرا + نمط + جودة. */
+function rewritePrompt(subject, camEn) {
   const bits = [];
-  if (STYLES[state.style] && STYLES[state.style].en) bits.push(STYLES[state.style].en);
-  if (base) bits.push(base);
-  if (scene) {
-    if (scene.prompt) bits.push(scene.prompt);
-    if (scene.type === 'ai' && CAMERAS[scene.camera]) bits.push(CAMERAS[scene.camera].en);
-  }
-  if (MOTIONS[state.motion]) bits.push(MOTIONS[state.motion].en);
+  const sub = cleanText(subject);
+  if (sub) bits.push(sub);
+  bits.push('single clear subject, medium shot, uncluttered background');
+  bits.push('soft natural lighting, gentle shadows');
+  if (camEn) bits.push(camEn);
+  const sb = styleBlock();
+  if (sb) bits.push(sb);
+  bits.push('high detail, sharp focus, natural colors, no text, no watermark');
   return bits.join(', ');
+}
+
+function buildPrompt(base) {
+  return rewritePrompt(base, null);
 }
 
 /* ---------------------------- translation ---------------------------- */
@@ -293,8 +316,13 @@ async function generateClip(promptEn, dur, sd, onNote) {
 
 /* ----------------------------- FLUX call ----------------------------- */
 
+function stillSize() {
+  const q = SIZES[state.aspect]['good'];
+  return [q[0], q[1]];
+}
+
 async function fluxStill(promptEn, sd) {
-  const [W, H] = outSize(1280);
+  const [W, H] = stillSize();
   const data = [promptEn, sd, false, W, H, 4];
   const out = await spaceCall(FLUX_SPACE, 'infer', data, null, 300000);
   const file = out && out[0];
@@ -305,7 +333,7 @@ async function fluxStill(promptEn, sd) {
 /* مصدر تاني مستقل تماماً عن رصيد Hugging Face: Pollinations (بدون مفتاح).
    محدود بصورة كل 45 ثانية لكل IP، فبيستخدم كبديل لما FLUX يقع أو رصيده يخلص. */
 async function pollStill(promptEn, sd) {
-  const [W, H] = outSize(1280);
+  const [W, H] = stillSize();
   const url = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(promptEn).slice(0, 1200) +
     '?width=' + W + '&height=' + H + '&nologo=true&seed=' + (sd % 100000);
   const r = await fetch(url, { cache: 'no-store' });
@@ -521,6 +549,7 @@ async function assemble(scenes, opts, onProgress) {
       await drawScene(ctx, scenes[i + 1], src[i + 1], local2, W, H);
       ctx.restore();
     }
+    gradeFrame(ctx, W, H);
     if (caps[i]) ctx.drawImage(caps[i], 0, 0, W, H);
 
     if (encError) throw encError;
@@ -540,6 +569,21 @@ async function assemble(scenes, opts, onProgress) {
   return new Blob([muxer.target.buffer], { type: 'video/mp4' });
 }
 
+let gradeCanvas = null;
+function gradeFrame(ctx, W, H) {
+  if (!gradeCanvas || gradeCanvas.width !== W || gradeCanvas.height !== H) {
+    gradeCanvas = document.createElement('canvas');
+    gradeCanvas.width = W; gradeCanvas.height = H;
+    const g = gradeCanvas.getContext('2d');
+    const rad = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.28, W / 2, H / 2, Math.max(W, H) * 0.75);
+    rad.addColorStop(0, 'rgba(0,0,0,0)');
+    rad.addColorStop(1, 'rgba(30,20,14,0.20)');
+    g.fillStyle = rad;
+    g.fillRect(0, 0, W, H);
+  }
+  ctx.drawImage(gradeCanvas, 0, 0);
+}
+
 function coverRect(iw, ih, W, H, zoom, panX, panY) {
   const base = Math.max(W / iw, H / ih);
   const s = base * zoom;
@@ -553,14 +597,16 @@ function coverRect(iw, ih, W, H, zoom, panX, panY) {
 async function drawScene(ctx, scene, source, local, W, H) {
   const dur = Math.max(0.2, scene.dur);
   const p = Math.min(1, Math.max(0, local / dur));
-  const amt = state.motion === 'calm' ? 0.12 : state.motion === 'fast' ? 0.30 : 0.20;
+  const amt = state.motion === 'calm' ? 0.07 : state.motion === 'fast' ? 0.20 : 0.13;
+  const e = p * p * (3 - 2 * p); // easing ناعم: بداية ونهاية هادية
   let zoom = 1, panX = null, panY = null;
   switch (scene.camera) {
-    case 'zoom_in': zoom = 1 + amt * p; break;
-    case 'zoom_out': zoom = 1 + amt * (1 - p); break;
-    case 'pan_right': zoom = 1.18; panX = p; break;
-    case 'pan_left': zoom = 1.18; panX = 1 - p; break;
-    case 'pan_up': zoom = 1.18; panY = 1 - p; break;
+    case 'zoom_in': zoom = 1 + amt * e; break;
+    case 'zoom_out': zoom = 1 + amt * (1 - e); break;
+    case 'pan_right': zoom = 1.10; panX = e; break;
+    case 'pan_left': zoom = 1.10; panX = 1 - e; break;
+    case 'pan_up': zoom = 1.10; panY = 1 - e; break;
+    case 'pan_down': zoom = 1.10; panY = e; break;
     default: break;
   }
   if (source.kind === 'image') {
@@ -862,8 +908,8 @@ async function runSingle() {
   stepState(0, 'active');
   setBar(0.03);
 
-  const promptAr = buildPrompt(base, null);
-  const promptEn = await translateSafe(promptAr);
+  const baseEn0 = await translateSafe(base);
+  const promptEn = rewritePrompt(baseEn0, null);
   $('#trHint').hidden = false;
   $('#trHint').textContent = 'الوصف اللي اتبعت للموديل: ' + promptEn;
   stepState(0, 'done');
@@ -907,20 +953,17 @@ async function runScenes() {
   let lastStill = null, reuseLeft = 0;
 
   // ترجمة واحدة للوصف الأساسي، وبعدها ترجمة كل مشهد عنده وصف خاص بس
-  const styleEn = STYLES[state.style] && STYLES[state.style].en ? STYLES[state.style].en + ', ' : '';
-  const motionEn = MOTIONS[state.motion] ? ', ' + MOTIONS[state.motion].en : '';
-  const baseEn = base ? await translateSafe(styleEn + base) : styleEn.replace(/,\s*$/, '');
+  const baseEn = base ? await translateSafe(base) : '';
 
   for (let i = 0; i < n; i++) {
     const s = state.scenes[i];
-    let en = baseEn;
+    let subject = baseEn;
     if (s.prompt && s.prompt.trim()) {
       const own = await translateSafe(s.prompt.trim());
-      en = (baseEn ? baseEn + ', ' : '') + own;
+      subject = (baseEn ? baseEn + ', ' : '') + own;
     }
-    if (s.type === 'ai' && CAMERAS[s.camera]) en += ', ' + CAMERAS[s.camera].en;
-    en += motionEn;
-    work.push({ scene: s, promptEn: en, still: null, clip: null });
+    const camEn = (s.type === 'ai' && CAMERAS[s.camera]) ? CAMERAS[s.camera].en : '';
+    work.push({ scene: s, promptEn: rewritePrompt(subject, camEn), still: null, clip: null });
   }
   stepState(0, 'done');
   stepState(1, 'active');
@@ -1193,4 +1236,4 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 if (typeof window !== 'undefined') {
   window.__mc = { assemble, buildAssemblyArgs, makeCaptionPng, getFFmpeg };
-}
+                                                         }
