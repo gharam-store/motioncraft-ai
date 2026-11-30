@@ -134,21 +134,32 @@
     </div>
     <div class="tokbox" id="tokBox">
       <div class="row-between" style="margin-bottom:8px">
-        <b style="font-size:13.5px">توكن Hugging Face (مجاني) · بيرفع الحد</b>
+        <b style="font-size:13.5px">توكن Hugging Face (اختياري)</b>
         <span class="note" id="tokState">مش محطوط</span>
       </div>
       <input id="token" type="password" placeholder="hf_..." autocomplete="off">
+      <label class="chk"><input type="checkbox" id="tokPersist"> احفظه على الجهاز (لو مش مفعّل، بيتشال أول ما تقفلي الصفحة)</label>
       <div class="row" style="margin-top:8px">
-        <button class="btn small" id="saveToken">احفظ</button>
-        <button class="btn small" id="clearToken">امسح</button>
+        <button class="btn small" id="saveToken">استخدم التوكن</button>
+        <button class="btn small" id="clearToken">امسح التوكن</button>
+      </div>
+      <div class="note" style="margin-top:10px">
+        <b>إيه اللي بيحصل بالظبط:</b> التوكن بيتخزن في ذاكرة الصفحة، أو على جهازك بس لو فعّلتِ «احفظه على الجهاز».
+        وبيتبعت مع طلبات التوليد فقط، في هيدر <span dir="ltr">Authorization</span> لسيرفرات Hugging Face
+        (<span dir="ltr">*.hf.space</span>). مش بيتبعت لأي موقع تاني، ومش بيوصل لينا إحنا.
+        وجوده بيرفع حد السيرفر من دقيقتين لـ5 دقايق في اليوم.
       </div>
       <div class="note" style="margin-top:8px">
-        اعمل توكن بصلاحية Read من
+        <b>الأفضل:</b> اعملي توكن <span dir="ltr">Fine-grained</span> من
         <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">huggingface.co/settings/tokens</a>
-        وحطه هنا: بيرفع حد السيرفر من دقيقتين لـ5 دقايق في اليوم، والتوكن بيتخزن على جهازك بس.
+        بصلاحية استدعاء الموديلات بس (<span dir="ltr">Inference</span>)، من غير صلاحية كتابة ولا وصول لريبوهات خاصة، وحددي له تاريخ انتهاء.
+        ولو مش محتاجة الزيادة، سيبيه فاضي.
+      </div>
+      <div class="note" style="margin-top:8px">
+        أي حد يفتح الجهاز ده يقدر يستخدم التوكن، فدوسي «امسح التوكن» لما تخلصي.
       </div>
     </div>
-    <details class="tok">
+          <details class="tok">
       <summary>وضع المالك</summary>
       <div class="note" style="margin-top:8px">
         كود المالك بيشيل كل حدود الموقع من ناحيتك: مفيش عدّاد بيوقفك ومفيش تحذير رصيد.
@@ -218,6 +229,6 @@
 </div>
 
 <script src="site-config.js"></script>
-<script src="app.js?v=13"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>
