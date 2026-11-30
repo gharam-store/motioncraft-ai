@@ -79,30 +79,65 @@ function fmtSec(n) { return (Math.round(n * 10) / 10).toFixed(1); }
 
 /* --------------------------- quota estimate -------------------------- */
 
-function quotaKey() { return 'mc_quota_' + new Date().toISOString().slice(0, 10); }
-function quotaUsed() { return Number(lsGet(quotaKey()) || 0); }
-function quotaAdd(s) { lsSet(quotaKey(), String(Math.round(quotaUsed() + s))); renderQuota(); }
+/* رصيدين منفصلين في اليوم: واحد للفيديو المتولّد وواحد للصور.
+   الأرقام تقدير محلي على الجهاز؛ الحد الحقيقي على سيرفرات Hugging Face لكل IP. */
+const Q_LIMIT = { video: 40, stills: 80 };
+const OWNER_HASH = '0112a449a5ce7355439515c679a24fa21cfd3f95ea62bd24ada10a61055a8d7b';
+
+function qDay() { return new Date().toISOString().slice(0, 10); }
+function qKey(mode) { return 'so_q_' + mode + '_' + qDay(); }
+function qUsed(mode) { return Number(lsGet(qKey(mode)) || 0); }
+function qLimit(mode) { return Math.round(Q_LIMIT[mode] * (state.token ? 2.5 : 1)); }
+function qAdd(mode, sec) { lsSet(qKey(mode), String(Math.round(qUsed(mode) + sec))); renderQuota(); }
+function qAddSplit(stills, aiSec) {
+  if (aiSec > 0) qAdd('video', aiSec);
+  if (stills > 0) qAdd('stills', stills * 3);
+}
+
+function isOwner() { try { return lsGet('so_owner') === '1'; } catch (e) { return false; } }
 
 function renderQuota() {
-  const used = quotaUsed();
-  const limit = state.token ? 300 : 120;
-  const left = Math.max(0, limit - used);
-  const pct = Math.min(100, Math.round((used / limit) * 100));
-  const fill = $('#qFill');
-  if (fill) fill.style.width = pct + '%';
-  const u = $('#qUsed'), l = $('#qLeft');
-  if (u) u.textContent = 'اتستهلك: ~' + used + ' ث من ' + limit + ' ث';
-  if (l) l.textContent = 'فاضل: ~' + left + ' ث';
+  const owner = isOwner();
+  [['video', '#qVideoFill', '#qVideoLeft'], ['stills', '#qStillsFill', '#qStillsLeft']].forEach(function (r) {
+    const used = qUsed(r[0]), lim = Math.max(1, qLimit(r[0])), left = Math.max(0, lim - used);
+    const f = $(r[1]);
+    if (f) f.style.width = Math.min(100, Math.round((used / lim) * 100)) + '%';
+    const l = $(r[2]);
+    if (l) l.textContent = owner ? 'من غير حد' : ('فاضل ~' + left + ' ث');
+  });
 
-  const stills = Math.floor(left / 3);
-  const aiClips = Math.floor(left / 14.4);
-  const aiSec = aiClips * 4;
-  const stillSec = Math.round(stills * 2 * 4.5);
-  let line = 'من الرصيد الفاضل: حوالي ' + aiSec + ' ثانية فيديو AI كامل';
-  if (stills > 0) line += ' — أو ' + stills + ' صورة تقدر تعمل منها حوالي ' + stillSec + ' ثانية فيديو بحركة كاميرا';
-  line += '. الأرقام تقدير من عندنا، الرقم الحقيقي عند Hugging Face.';
+  const lv = Math.max(0, qLimit('video') - qUsed('video'));
+  const ls2 = Math.max(0, qLimit('stills') - qUsed('stills'));
+  const aiSec = Math.floor(lv / 14.4) * 4;
+  const stills = Math.floor(ls2 / 3);
+  let line = 'رصيد الفيديو يكفي ~' + aiSec + ' ث فيديو متولّد. ';
+  line += 'رصيد الصور يكفي ' + stills + ' صورة، تعمل منها ~' + Math.round(stills * 2 * 4.5) + ' ث فيديو بحركة كاميرا.';
+  if (owner) line = 'وضع المالك مفعّل: العدّاد المحلي مش بيمنعك، لكن حد Hugging Face الحقيقي لسه شغال.';
   const ql = $('#quotaLine');
   if (ql) ql.textContent = line;
+}
+
+async function sha256hex(str) {
+  const buf = new TextEncoder().encode(str);
+  const dig = await crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(dig)).map(function (x) { return x.toString(16).padStart(2, '0'); }).join('');
+}
+
+async function tryOwner(code) {
+  const msg = $('#ownerMsg');
+  try {
+    const hh = await sha256hex((code || '').trim());
+    if (hh === OWNER_HASH) {
+      lsSet('so_owner', '1');
+      if (msg) msg.textContent = 'وضع المالك اتفعّل على الجهاز ده.';
+      renderQuota();
+      return true;
+    }
+    if (msg) msg.textContent = 'الكود مش مظبوط.';
+  } catch (e) {
+    if (msg) msg.textContent = 'المتصفح ده مش بيسمح بالتحقق من الكود.';
+  }
+  return false;
 }
 
 /* ------------------------------- sizes ------------------------------- */
@@ -788,7 +823,8 @@ async function runSingle() {
   stepState(3, 'done');
   setBar(1);
   note('خلص. الملف ' + (blob.size / 1024 / 1024).toFixed(2) + ' ميجا.');
-  quotaAdd(countCalls().sec);
+  const cc = countCalls();
+  qAddSplit(0, cc.sec);
 }
 
 async function runScenes() {
@@ -863,7 +899,8 @@ async function runScenes() {
   stepState(1, 'done');
 
   const blob = await assembleWork(work, W, H, n + ' مشهد');
-  quotaAdd(countCalls().sec);
+  const cc = countCalls();
+  qAddSplit(cc.stills, Math.max(0, cc.sec - cc.stills * 3));
   return blob;
 }
 
@@ -1068,6 +1105,16 @@ function init() {
     renderQuota();
   });
 
+  const ou = $('#ownerUnlock');
+  if (ou) ou.addEventListener('click', function () { tryOwner($('#ownerKey').value); });
+  const oo = $('#ownerOff');
+  if (oo) oo.addEventListener('click', function () {
+    lsSet('so_owner', '0');
+    const m = $('#ownerMsg'); if (m) m.textContent = 'وضع المالك اتقفل.';
+    renderQuota();
+  });
+
+  renderQuota();
   setMode('single');
 }
 
@@ -1081,4 +1128,4 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 if (typeof window !== 'undefined') {
   window.__mc = { assemble, buildAssemblyArgs, makeCaptionPng, getFFmpeg };
-  }
+      }
